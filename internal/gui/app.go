@@ -9,20 +9,13 @@ import (
 	"gioui.org/app"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
-	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	backend "github.com/akilama471/WorkBench/internal/app"
+	"github.com/akilama471/WorkBench/internal/gui/widgets"
 	"github.com/sqweek/dialog"
 )
-
-type navEntry struct {
-	id    pageID
-	title string
-	icon  *widget.Icon
-}
 
 type dialogResult struct {
 	kind string
@@ -38,15 +31,19 @@ type UI struct {
 	window  *app.Window
 	icons   iconSet
 
+	dropdownStyle widgets.DropdownStyle
+	buttonStyle   widgets.ButtonStyle
+	sidebarStyle  widgets.SidebarStyle
+
 	ctrl *controller
 	snap *snapshot
 
-	page      pageID
-	nav       []navEntry
-	navClicks []widget.Clickable
-	busy      map[string]bool
-	toast     *toastState
-	dialogs   chan dialogResult
+	page         pageID
+	sidebar      widgets.Sidebar
+	sidebarItems []widgets.SidebarItem
+	busy         map[string]bool
+	toast        *toastState
+	dialogs      chan dialogResult
 
 	dashboard dashboardUI
 	services  servicesUI
@@ -67,15 +64,18 @@ func NewUI(b *backend.Application) *UI {
 		dialogs: make(chan dialogResult, 4),
 	}
 
-	ui.nav = []navEntry{
-		{pageDashboard, "Dashboard", ui.icons.dashboard},
-		{pageServices, "Services", ui.icons.services},
-		{pageProjects, "Projects", ui.icons.projects},
-		{pageRuntime, "Runtime", ui.icons.runtime},
-		{pageLogs, "Logs", ui.icons.logs},
-		{pageSettings, "Settings", ui.icons.settings},
+	ui.dropdownStyle = newDropdownStyle(ui.theme, ui.icons)
+	ui.buttonStyle = newButtonStyle(ui.theme)
+	ui.sidebarStyle = newSidebarStyle(ui.theme, ui.icons)
+
+	ui.sidebarItems = []widgets.SidebarItem{
+		{ID: int(pageDashboard), Title: "Dashboard", Icon: ui.icons.dashboard},
+		{ID: int(pageServices), Title: "Services", Icon: ui.icons.services},
+		{ID: int(pageProjects), Title: "Projects", Icon: ui.icons.projects},
+		{ID: int(pageRuntime), Title: "Runtime", Icon: ui.icons.runtime},
+		{ID: int(pageLogs), Title: "Logs", Icon: ui.icons.logs},
+		{ID: int(pageSettings), Title: "Settings", Icon: ui.icons.settings},
 	}
-	ui.navClicks = make([]widget.Clickable, len(ui.nav))
 
 	ui.ctrl = newController(ui.window, b)
 	ui.initPages()
@@ -125,7 +125,9 @@ func (ui *UI) loop() error {
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
 			ui.drain()
-			ui.handleNav(gtx)
+			if id, ok := ui.sidebar.Update(gtx, ui.sidebarItems); ok {
+				ui.goTo(pageID(id))
+			}
 			ui.handleClicks(gtx)
 			ui.layout(gtx)
 			e.Frame(gtx.Ops)
@@ -235,14 +237,6 @@ func (ui *UI) handleDialog(res dialogResult) {
 	}
 }
 
-func (ui *UI) handleNav(gtx layout.Context) {
-	for i := range ui.navClicks {
-		if ui.navClicks[i].Clicked(gtx) {
-			ui.goTo(ui.nav[i].id)
-		}
-	}
-}
-
 func (ui *UI) goTo(p pageID) {
 	if ui.page == p {
 		return
@@ -319,14 +313,14 @@ func (ui *UI) layout(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-					return ui.sidebar(gtx)
+					return ui.sidebar.Layout(gtx, ui.sidebarStyle, ui.sidebarItems, int(ui.page), ui.sidebarFooter())
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min = gtx.Constraints.Max
-							paint.Fill(gtx.Ops, pal.Canvas)
+							fillRectAt(gtx, image.Rectangle{Max: gtx.Constraints.Min}, pal.Canvas)
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
 						func(gtx layout.Context) layout.Dimensions {
@@ -359,151 +353,14 @@ func (ui *UI) pageContent(gtx layout.Context) layout.Dimensions {
 	}
 }
 
-func (ui *UI) sidebar(gtx layout.Context) layout.Dimensions {
-	width := gtx.Dp(232)
-	gtx.Constraints.Min.X = width
-	gtx.Constraints.Max.X = width
-
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-			paint.Fill(gtx.Ops, pal.Sidebar)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-			return layout.Inset{Top: 22, Bottom: 20, Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{
-					layout.Rigid(ui.brand),
-					layout.Rigid(vSpacer(28)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 8, Bottom: 8}.Layout(gtx, ui.sectionLabel("WORKSPACE").Layout)
-					}),
-				}
-				children = append(children, ui.navChildren(gtx)...)
-				children = append(children,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return ui.sidebarFooter(gtx)
-					}),
-				)
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			})
-		},
-	)
-}
-
-func (ui *UI) brand(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return ui.iconBadge(gtx, ui.icons.computer, 38, white, pal.Primary)
-		}),
-		layout.Rigid(hSpacer(11)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := ui.txt(15, fontBold, pal.SidebarText, "WorkBench")
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := ui.txt(10, fontNormal, pal.SidebarMuted, "Local dev stack")
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
-			)
-		}),
-	)
-}
-
-func (ui *UI) navChildren(gtx layout.Context) []layout.FlexChild {
-	children := make([]layout.FlexChild, 0, len(ui.nav))
-	for i := range ui.nav {
-		i := i
-		entry := ui.nav[i]
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return ui.navItem(gtx, &ui.navClicks[i], entry, ui.page == entry.id)
-		}))
-	}
-	return children
-}
-
-func (ui *UI) navItem(gtx layout.Context, click *widget.Clickable, entry navEntry, selected bool) layout.Dimensions {
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return layout.Inset{Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					bg := transparent
-					switch {
-					case selected:
-						bg = pal.SidebarActive
-					case click.Hovered():
-						bg = rgba(0x1E293B, 0xB0)
-					}
-					paintRounded(gtx, gtx.Dp(9), bg, transparent)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					fg := pal.SidebarMuted
-					iconFg := pal.SidebarMuted
-					if selected {
-						fg = pal.SidebarText
-						iconFg = rgb(0x93C5FD)
-					}
-					return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								sz := gtx.Dp(18)
-								gtx.Constraints.Min = image.Pt(sz, sz)
-								gtx.Constraints.Max = gtx.Constraints.Min
-								return entry.icon.Layout(gtx, iconFg)
-							}),
-							layout.Rigid(hSpacer(12)),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := ui.txt(13, fontMedium, fg, entry.title)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							}),
-						)
-					})
-				},
-			)
-		})
-	})
-}
-
-func (ui *UI) sidebarFooter(gtx layout.Context) layout.Dimensions {
-	installed := ui.snap.installedCount()
-	running := ui.snap.runningCount()
+func (ui *UI) sidebarFooter() widgets.SidebarFooter {
 	php := ui.snap.PHP
 	if php == "" {
 		php = "not configured"
 	}
-
-	return ui.surface(gtx, rgba(0x1E293B, 0xB0), transparent, 10, layout.Inset{Top: 12, Bottom: 12, Left: 12, Right: 12}, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := ui.txt(9, fontBold, pal.SidebarMuted, "ENVIRONMENT")
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(vSpacer(7)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := ui.txt(11, fontMedium, pal.SidebarText, fmt.Sprintf("%d of %d services running", running, installed))
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(vSpacer(3)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := ui.mono(10, pal.SidebarMuted, "PHP "+php)
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			}),
-		)
-	})
+	return widgets.SidebarFooter{
+		Label:     "ENVIRONMENT",
+		Primary:   fmt.Sprintf("%d of %d services running", ui.snap.runningCount(), ui.snap.installedCount()),
+		Secondary: "PHP " + php,
+	}
 }

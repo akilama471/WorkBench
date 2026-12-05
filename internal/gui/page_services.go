@@ -6,13 +6,15 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
+	"github.com/akilama471/WorkBench/internal/gui/widgets"
 )
 
 type servicesUI struct {
 	list    widget.List
 	refresh widget.Clickable
 
-	dropdowns   map[string]*dropdown
+	dropdowns   map[string]*widgets.Dropdown
 	startBtns   map[string]*widget.Clickable
 	stopBtns    map[string]*widget.Clickable
 	restartBtns map[string]*widget.Clickable
@@ -21,18 +23,17 @@ type servicesUI struct {
 
 func (p *servicesUI) init(ui *UI) {
 	p.list.Axis = layout.Vertical
-	p.dropdowns = make(map[string]*dropdown)
+	p.dropdowns = make(map[string]*widgets.Dropdown)
 	p.startBtns = make(map[string]*widget.Clickable)
 	p.stopBtns = make(map[string]*widget.Clickable)
 	p.restartBtns = make(map[string]*widget.Clickable)
 	p.installBtns = make(map[string]*widget.Clickable)
 }
 
-func (p *servicesUI) dropdownFor(id string) *dropdown {
+func (p *servicesUI) dropdownFor(id string) *widgets.Dropdown {
 	d, ok := p.dropdowns[id]
 	if !ok {
-		d = new(dropdown)
-		*d = newDropdown()
+		d = new(widgets.Dropdown)
 		p.dropdowns[id] = d
 	}
 	return d
@@ -51,7 +52,7 @@ func (p *servicesUI) clicks(gtx layout.Context, ui *UI) {
 		id := id
 		info := ui.snap.service(id)
 
-		if chosen, ok := p.dropdownFor(id).handle(gtx, info.Versions); ok && chosen != info.Version {
+		if chosen, ok := p.dropdownFor(id).Update(gtx, info.Versions); ok && chosen != info.Version {
 			ui.request("svc:version:"+id, func(c *controller) *outcome {
 				return c.switchVersion(id, chosen)
 			})
@@ -172,7 +173,7 @@ func (p *servicesUI) serviceCard(gtx layout.Context, ui *UI, id string) layout.D
 					}),
 					layout.Rigid(hSpacer(10)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return ui.dropdown(gtx, p.dropdownFor(id), info.Version, "none", info.Versions, info.Installed && !ui.busy["svc:version:"+id])
+						return p.dropdownFor(id).Layout(gtx, ui.dropdownStyle, info.Version, "none", info.Versions, info.Installed && !ui.busy["svc:version:"+id])
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Dimensions{Size: gtx.Constraints.Min}

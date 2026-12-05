@@ -76,7 +76,7 @@ func (p *runtimeUI) activeCard(gtx layout.Context, ui *UI) layout.Dimensions {
 	return ui.card(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return ui.iconBadge(gtx, ui.icons.code, 48, rgb(0x7C3AED), rgb(0xEDE9FE))
+				return ui.iconBadge(gtx, ui.icons.code, 48, rgb(hexViolet), softOf(hexViolet))
 			}),
 			layout.Rigid(hSpacer(16)),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

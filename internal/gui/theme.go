@@ -48,29 +48,48 @@ type palette struct {
 	Input         color.NRGBA
 }
 
-var pal = palette{
-	Canvas:        rgb(0xF5F7FA),
-	Surface:       rgb(0xFFFFFF),
-	SurfaceMuted:  rgb(0xF8FAFC),
-	Border:        rgb(0xE2E8F0),
-	BorderStrong:  rgb(0xCBD5E1),
-	Text:          rgb(0x0F172A),
-	TextMuted:     rgb(0x64748B),
-	Sidebar:       rgb(0x0F172A),
-	SidebarText:   rgb(0xE2E8F0),
-	SidebarMuted:  rgb(0x94A3B8),
-	SidebarActive: rgb(0x1E293B),
-	Primary:       rgb(0x2563EB),
-	PrimaryHover:  rgb(0x1D4ED8),
-	PrimarySoft:   rgb(0xDBEAFE),
-	Success:       rgb(0x15803D),
-	SuccessSoft:   rgb(0xDCFCE7),
-	Warning:       rgb(0xB45309),
-	WarningSoft:   rgb(0xFEF3C7),
-	Danger:        rgb(0xB91C1C),
-	DangerSoft:    rgb(0xFEE2E2),
-	Input:         rgb(0xFFFFFF),
+// Dark theme base colors. Soft variants are opaque tints of the accent over
+// the surface so they stay readable when layered (e.g. toasts over content).
+const (
+	hexSurface = 0x14171F
+	hexPrimary = 0x7C8CFF
+	hexSuccess = 0x34D399
+	hexWarning = 0xFBBF24
+	hexDanger  = 0xF87171
+	hexViolet  = 0xA78BFA
+	hexCyan    = 0x22D3EE
+)
+
+func softOf(hex uint32) color.NRGBA {
+	return mix(rgb(hexSurface), rgb(hex), 0.16)
 }
+
+var pal = palette{
+	Canvas:        rgb(0x0C0E13),
+	Surface:       rgb(hexSurface),
+	SurfaceMuted:  rgb(0x1B1F29),
+	Border:        rgb(0x252A36),
+	BorderStrong:  rgb(0x343A48),
+	Text:          rgb(0xE7E9EF),
+	TextMuted:     rgb(0x8A92A6),
+	Sidebar:       rgb(0x161A24),
+	SidebarText:   rgb(0xE7E9EF),
+	SidebarMuted:  rgb(0x9AA2B5),
+	SidebarActive: rgb(0x242A3A),
+	Primary:       rgb(hexPrimary),
+	PrimaryHover:  rgb(0x96A2FF),
+	PrimarySoft:   softOf(hexPrimary),
+	Success:       rgb(hexSuccess),
+	SuccessSoft:   softOf(hexSuccess),
+	Warning:       rgb(hexWarning),
+	WarningSoft:   softOf(hexWarning),
+	Danger:        rgb(hexDanger),
+	DangerSoft:    softOf(hexDanger),
+	Input:         rgb(0x0F1117),
+}
+
+// onAccent is the foreground used on solid accent fills.
+var onAccent = rgb(0x0C0E13)
 
 type iconSet struct {
 	dashboard *widget.Icon
@@ -95,6 +114,10 @@ type iconSet struct {
 	folder   *widget.Icon
 	code     *widget.Icon
 	computer *widget.Icon
+
+	chevronDown *widget.Icon
+	chevronUp   *widget.Icon
+	tick        *widget.Icon
 }
 
 func loadIcons() iconSet {
@@ -121,6 +144,10 @@ func loadIcons() iconSet {
 		folder:   mustIcon(mdicons.FileFolder),
 		code:     mustIcon(mdicons.ActionCode),
 		computer: mustIcon(mdicons.HardwareComputer),
+
+		chevronDown: mustIcon(mdicons.NavigationExpandMore),
+		chevronUp:   mustIcon(mdicons.NavigationExpandLess),
+		tick:        mustIcon(mdicons.NavigationCheck),
 	}
 }
 

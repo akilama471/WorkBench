@@ -369,9 +369,9 @@ func blockedBy(ui *UI, id string) string {
 func serviceAccent(id string) (fg, bg color.NRGBA) {
 	switch id {
 	case "mariadb":
-		return rgb(0x7C3AED), rgb(0xEDE9FE)
+		return rgb(hexViolet), softOf(hexViolet)
 	case "mysql":
-		return rgb(0x0891B2), rgb(0xCFFAFE)
+		return rgb(hexCyan), softOf(hexCyan)
 	default:
 		return pal.Primary, pal.PrimarySoft
 	}

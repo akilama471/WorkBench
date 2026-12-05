@@ -13,16 +13,18 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+
+	"github.com/akilama471/WorkBench/internal/gui/widgets"
 )
 
-type buttonKind int
+type buttonKind = widgets.ButtonKind
 
 const (
-	btnPrimary buttonKind = iota
-	btnSecondary
-	btnGhost
-	btnDanger
-	btnDangerGhost
+	btnPrimary     = widgets.ButtonPrimary
+	btnSecondary   = widgets.ButtonSecondary
+	btnGhost       = widgets.ButtonGhost
+	btnDanger      = widgets.ButtonDanger
+	btnDangerGhost = widgets.ButtonDangerGhost
 )
 
 type pillKind int
@@ -141,100 +143,20 @@ func (ui *UI) surface(gtx layout.Context, bg, border color.NRGBA, radius unit.Dp
 
 func (ui *UI) card(gtx layout.Context, content layout.Widget) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return ui.surface(gtx, pal.Surface, pal.Border, 12, layout.UniformInset(unit.Dp(20)), content)
+	return ui.surface(gtx, pal.Surface, pal.Border, 14, layout.UniformInset(unit.Dp(20)), content)
 }
 
 func (ui *UI) cardMuted(gtx layout.Context, content layout.Widget) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return ui.surface(gtx, pal.SurfaceMuted, pal.Border, 12, layout.UniformInset(unit.Dp(16)), content)
-}
-
-func buttonColors(kind buttonKind, enabled, hovered bool) (bg, fg, border color.NRGBA) {
-	switch kind {
-	case btnPrimary:
-		bg, fg = pal.Primary, white
-		if hovered && enabled {
-			bg = pal.PrimaryHover
-		}
-	case btnSecondary:
-		bg, fg, border = pal.Surface, pal.Text, pal.Border
-		if hovered && enabled {
-			bg = pal.SurfaceMuted
-		}
-	case btnGhost:
-		bg, fg = transparent, pal.TextMuted
-		if hovered && enabled {
-			bg = pal.SurfaceMuted
-		}
-	case btnDanger:
-		bg, fg = pal.Danger, white
-		if hovered && enabled {
-			bg = shade(pal.Danger, 0.9)
-		}
-	case btnDangerGhost:
-		bg, fg = transparent, pal.Danger
-		if hovered && enabled {
-			bg = pal.DangerSoft
-		}
-	}
-	if !enabled {
-		if bg.A > 0 {
-			bg = mix(bg, pal.Surface, 0.55)
-		}
-		fg = mix(fg, pal.Surface, 0.55)
-		if border.A > 0 {
-			border = mix(border, pal.Surface, 0.4)
-		}
-	}
-	return bg, fg, border
+	return ui.surface(gtx, pal.SurfaceMuted, transparent, 12, layout.UniformInset(unit.Dp(16)), content)
 }
 
 func (ui *UI) button(gtx layout.Context, click *widget.Clickable, label string, kind buttonKind, enabled bool) layout.Dimensions {
-	gtx.Constraints.Min.Y = gtx.Dp(34)
-	if !enabled {
-		gtx = gtx.Disabled()
-	}
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				bg, _, border := buttonColors(kind, enabled, click.Hovered() || gtx.Focused(click))
-				paintRounded(gtx, gtx.Dp(8), bg, border)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				_, fg, _ := buttonColors(kind, enabled, false)
-				return layout.Inset{Top: 8, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := ui.txt(13, font.Medium, fg, label)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				})
-			},
-		)
-	})
+	return widgets.LayoutButton(gtx, ui.buttonStyle, click, label, nil, kind, widgets.ButtonRegular, enabled)
 }
 
 func (ui *UI) smallButton(gtx layout.Context, click *widget.Clickable, label string, kind buttonKind, enabled bool) layout.Dimensions {
-	gtx.Constraints.Min.Y = gtx.Dp(30)
-	if !enabled {
-		gtx = gtx.Disabled()
-	}
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				bg, _, border := buttonColors(kind, enabled, click.Hovered() || gtx.Focused(click))
-				paintRounded(gtx, gtx.Dp(7), bg, border)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				_, fg, _ := buttonColors(kind, enabled, false)
-				return layout.Inset{Top: 6, Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := ui.txt(12, font.Medium, fg, label)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				})
-			},
-		)
-	})
+	return widgets.LayoutButton(gtx, ui.buttonStyle, click, label, nil, kind, widgets.ButtonSmall, enabled)
 }
 
 func (ui *UI) chip(gtx layout.Context, click *widget.Clickable, label string, selected bool) layout.Dimensions {
@@ -271,7 +193,7 @@ func (ui *UI) iconButton(gtx layout.Context, click *widget.Clickable, ic *widget
 				if click.Hovered() && enabled {
 					bg = pal.SurfaceMuted
 				}
-				paintRounded(gtx, gtx.Dp(7), bg, transparent)
+				paintRounded(gtx, gtx.Dp(8), bg, transparent)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -407,9 +329,13 @@ func (ui *UI) pageHeader(gtx layout.Context, title, subtitle string, actions lay
 
 func (ui *UI) textField(gtx layout.Context, ed *widget.Editor, hint string, ic *widget.Icon) layout.Dimensions {
 	gtx.Constraints.Min.Y = gtx.Dp(38)
+	border := pal.Border
+	if gtx.Focused(ed) {
+		border = pal.Primary
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			paintRounded(gtx, gtx.Dp(8), pal.Input, pal.Border)
+			paintRounded(gtx, gtx.Dp(8), pal.Input, border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -499,125 +425,6 @@ func (ui *UI) loadingView(gtx layout.Context, label string) layout.Dimensions {
 	})
 }
 
-// dropdown is an inline select control. Options expand below the trigger so it
-// works inside scrolling lists without a separate overlay window.
-type dropdown struct {
-	open   bool
-	toggle widget.Clickable
-	items  map[string]*widget.Clickable
-}
-
-func newDropdown() dropdown {
-	return dropdown{items: make(map[string]*widget.Clickable)}
-}
-
-// handle processes clicks for the trigger and the currently offered options.
-// It returns the option that was chosen this frame, if any.
-func (d *dropdown) handle(gtx layout.Context, options []string) (string, bool) {
-	if d.toggle.Clicked(gtx) {
-		d.open = !d.open
-	}
-	if !d.open {
-		return "", false
-	}
-	for _, opt := range options {
-		if clickFor(d.items, opt).Clicked(gtx) {
-			d.open = false
-			return opt, true
-		}
-	}
-	return "", false
-}
-
-func (ui *UI) dropdown(gtx layout.Context, d *dropdown, current, placeholder string, options []string, enabled bool) layout.Dimensions {
-	label := current
-	if label == "" {
-		label = placeholder
-	}
-	canOpen := enabled && len(options) > 0
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(34)
-			if !canOpen {
-				gtx = gtx.Disabled()
-			}
-			return d.toggle.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						bg, _, border := buttonColors(btnSecondary, canOpen, d.toggle.Hovered() || d.open)
-						paintRounded(gtx, gtx.Dp(8), bg, border)
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					},
-					func(gtx layout.Context) layout.Dimensions {
-						_, fg, _ := buttonColors(btnSecondary, canOpen, false)
-						return layout.Inset{Top: 8, Bottom: 8, Left: 12, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									l := ui.txt(12, fontMedium, fg, label)
-									l.MaxLines = 1
-									return l.Layout(gtx)
-								}),
-								layout.Rigid(hSpacer(7)),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									l := ui.txt(9, fontNormal, fg, "▼")
-									l.MaxLines = 1
-									return l.Layout(gtx)
-								}),
-							)
-						})
-					},
-				)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !d.open || !canOpen {
-				return layout.Dimensions{}
-			}
-			// Keep the menu compact and aligned with the trigger.
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(190))
-			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return ui.surface(gtx, pal.Surface, pal.Border, 8, layout.Inset{Top: 4, Bottom: 4, Left: 4, Right: 4}, func(gtx layout.Context) layout.Dimensions {
-					children := make([]layout.FlexChild, 0, len(options))
-					for _, opt := range options {
-						opt := opt
-						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							selected := opt == current
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return clickFor(d.items, opt).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return layout.Background{}.Layout(gtx,
-									func(gtx layout.Context) layout.Dimensions {
-										bg := transparent
-										if selected {
-											bg = pal.PrimarySoft
-										} else if clickFor(d.items, opt).Hovered() {
-											bg = pal.SurfaceMuted
-										}
-										paintRounded(gtx, gtx.Dp(6), bg, transparent)
-										return layout.Dimensions{Size: gtx.Constraints.Min}
-									},
-									func(gtx layout.Context) layout.Dimensions {
-										return layout.Inset{Top: 7, Bottom: 7, Left: 9, Right: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											c := pal.Text
-											if selected {
-												c = pal.Primary
-											}
-											l := ui.txt(12, fontMedium, c, opt)
-											l.MaxLines = 1
-											return l.Layout(gtx)
-										})
-									},
-								)
-							})
-						}))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-				})
-			})
-		}),
-	)
-}
-
 func (ui *UI) toastView(gtx layout.Context) layout.Dimensions {
 	if ui.toast == nil {
 		return layout.Dimensions{Size: gtx.Constraints.Min}
@@ -647,7 +454,7 @@ func (ui *UI) toastView(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 24, Right: 24, Bottom: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(440))
-				return ui.surface(gtx, bg, mix(fg, pal.Surface, 0.75), 10, layout.Inset{Top: 12, Bottom: 12, Left: 14, Right: 16}, func(gtx layout.Context) layout.Dimensions {
+				return ui.surface(gtx, bg, mix(fg, pal.Surface, 0.55), 12, layout.Inset{Top: 12, Bottom: 12, Left: 14, Right: 16}, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							sz := gtx.Dp(18)
