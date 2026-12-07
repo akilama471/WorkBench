@@ -87,7 +87,8 @@ func (ui *UI) Run() {
 	ui.window.Option(
 		app.Title("WorkBench"),
 		app.Size(unit.Dp(1280), unit.Dp(820)),
-		app.MinSize(unit.Dp(1024), unit.Dp(700)),
+		app.MinSize(unit.Dp(1280), unit.Dp(820)),
+		app.MaxSize(unit.Dp(1280), unit.Dp(820)),
 	)
 
 	ui.preload()
@@ -119,6 +120,8 @@ func (ui *UI) loop() error {
 	var ops op.Ops
 	for {
 		switch e := ui.window.Event().(type) {
+		case app.ViewEvent:
+			lockWindowFrame(e)
 		case app.DestroyEvent:
 			ui.ctrl.stop()
 			return e.Err
