@@ -26,16 +26,27 @@ const (
 
 // lockWindowFrame removes the resizable border and maximize button while
 // keeping minimize and close.
+//
+// The Win32 calls below send messages synchronously to the window thread,
+// which is blocked until the Gio event loop returns from handling this
+// event. Running them on a separate goroutine avoids that deadlock.
 func lockWindowFrame(ev app.ViewEvent) {
 	v, ok := ev.(app.Win32ViewEvent)
 	if !ok || v.HWND == 0 {
 		return
 	}
-	style, _, _ := procGetWindowLongPtr.Call(v.HWND, gwlStyle)
+	go applyFixedFrame(v.HWND)
+}
+
+func applyFixedFrame(hwnd uintptr) {
+	style, _, _ := procGetWindowLongPtr.Call(hwnd, gwlStyle)
 	if style == 0 {
 		return
 	}
+	if style&(wsThickFrame|wsMaximizeBox) == 0 {
+		return
+	}
 	style &^= wsThickFrame | wsMaximizeBox
-	procSetWindowLongPtr.Call(v.HWND, gwlStyle, style)
-	procSetWindowPos.Call(v.HWND, 0, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoZOrder|swpFrameChanged)
+	procSetWindowLongPtr.Call(hwnd, gwlStyle, style)
+	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, swpNoSize|swpNoMove|swpNoZOrder|swpFrameChanged)
 }
