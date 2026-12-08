@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/akilama471/WorkBench/internal/app"
+	"github.com/akilama471/WorkBench/internal/site"
 	"github.com/akilama471/WorkBench/internal/winsvc"
 )
 
@@ -48,6 +49,18 @@ func Run() {
 		handlePHPCommand(application, cmdArgs)
 	case "project":
 		handleProjectCommand(application, cmdArgs)
+	case "site":
+		handleSiteCommand(application, cmdArgs)
+	case "ssl":
+		handleSSLCommand(application, cmdArgs)
+	case "node":
+		handleNodeCommand(application, cmdArgs)
+	case "python":
+		handlePythonCommand(application, cmdArgs)
+	case "phpmyadmin":
+		handlePhpMyAdminCommand(application, cmdArgs)
+	case "ports":
+		handlePortsCommand(application, cmdArgs)
 	case "install", "-install":
 		handleInstallCommand(application, cmdArgs)
 	case "service":
@@ -77,12 +90,18 @@ func printUsage() {
 	fmt.Println()
 	fmt.Println("Usage:")
 	fmt.Println("  workbench status                     Show status of all services")
-	fmt.Println("  workbench start <service>            Start a service (apache, mariadb, mysql)")
-	fmt.Println("  workbench stop <service>             Stop a service (apache, mariadb, mysql)")
-	fmt.Println("  workbench restart <service>          Restart a service (apache, mariadb, mysql)")
+	fmt.Println("  workbench start <service>            Start a service (apache, nginx, mariadb, mysql, mailpit)")
+	fmt.Println("  workbench stop <service>             Stop a service")
+	fmt.Println("  workbench restart <service>          Restart a service")
 	fmt.Println("  workbench php list                   List installed PHP versions")
 	fmt.Println("  workbench php current                Show active PHP version")
 	fmt.Println("  workbench php use <version>          Switch active PHP version")
+	fmt.Println("  workbench node list|use <version>    Manage Node.js versions")
+	fmt.Println("  workbench python list|use <version>  Manage Python versions")
+	fmt.Println("  workbench site list|add|remove|hosts Manage local virtual domains (*.test)")
+	fmt.Println("  workbench ssl trust|untrust          Install/remove local Root CA")
+	fmt.Println("  workbench phpmyadmin configure       Configure phpMyAdmin & phpmyadmin.test")
+	fmt.Println("  workbench ports <port>               Check if a TCP port is free")
 	fmt.Println("  workbench project list               List all tracked local projects")
 	fmt.Println("  workbench project scan               Scan www/ directory for local projects")
 	fmt.Println("  workbench project add <path>         Register a custom project path")
@@ -339,5 +358,198 @@ func handleWindowsServiceCommand(application *app.Application, args []string) {
 			fmt.Fprintf(os.Stderr, "Remove failed: %v\n", err)
 			os.Exit(1)
 		}
+	}
+}
+
+func handleSiteCommand(application *app.Application, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: workbench site <list|add|remove|hosts>")
+		os.Exit(1)
+	}
+	switch args[0] {
+	case "list":
+		sites, err := application.ListSites()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		if len(sites) == 0 {
+			fmt.Println("No virtual sites configured.")
+			return
+		}
+		for _, s := range sites {
+			ssl := "http"
+			if s.SSLEnabled {
+				ssl = "https"
+			}
+			fmt.Printf("%-24s %-8s %-6s %s\n", s.Domain, s.WebServer, ssl, s.DocumentRoot)
+		}
+	case "add":
+		if len(args) < 3 {
+			fmt.Fprintln(os.Stderr, "Usage: workbench site add <domain> <docroot> [apache|nginx] [--ssl]")
+			os.Exit(1)
+		}
+		server := "apache"
+		sslOn := false
+		for _, a := range args[3:] {
+			if a == "--ssl" {
+				sslOn = true
+			} else if a == "apache" || a == "nginx" {
+				server = a
+			}
+		}
+		if err := application.AddSite(&site.Site{
+			Domain:       args[1],
+			DocumentRoot: args[2],
+			WebServer:    server,
+			SSLEnabled:   sslOn,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Site added:", args[1])
+	case "remove":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: workbench site remove <domain>")
+			os.Exit(1)
+		}
+		if err := application.RemoveSite(args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Site removed:", args[1])
+	case "hosts":
+		if err := application.SyncHosts(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Hosts file synchronized.")
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown site command: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func handleSSLCommand(application *app.Application, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: workbench ssl <trust|untrust>")
+		os.Exit(1)
+	}
+	switch args[0] {
+	case "trust":
+		if err := application.TrustSSLCA(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("WorkBench Root CA installed in system trust store.")
+	case "untrust":
+		if err := application.UntrustSSLCA(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("WorkBench Root CA removed from system trust store.")
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown ssl command: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func handleNodeCommand(application *app.Application, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: workbench node <list|use>")
+		os.Exit(1)
+	}
+	switch args[0] {
+	case "list":
+		vers, err := application.ListNodeVersions()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		for _, v := range vers {
+			fmt.Println(v)
+		}
+	case "use":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: workbench node use <version>")
+			os.Exit(1)
+		}
+		if err := application.SwitchNodeVersion(args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Node.js switched to", args[1])
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown node command: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func handlePythonCommand(application *app.Application, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: workbench python <list|use>")
+		os.Exit(1)
+	}
+	switch args[0] {
+	case "list":
+		vers, err := application.ListPythonVersions()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		for _, v := range vers {
+			fmt.Println(v)
+		}
+	case "use":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Usage: workbench python use <version>")
+			os.Exit(1)
+		}
+		if err := application.SwitchPythonVersion(args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Python switched to", args[1])
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown python command: %s\n", args[0])
+		os.Exit(1)
+	}
+}
+
+func handlePhpMyAdminCommand(application *app.Application, args []string) {
+	if len(args) == 0 || args[0] != "configure" {
+		fmt.Fprintln(os.Stderr, "Usage: workbench phpmyadmin configure [apache|nginx] [db_port]")
+		os.Exit(1)
+	}
+	server := "apache"
+	if len(args) >= 2 && (args[1] == "apache" || args[1] == "nginx") {
+		server = args[1]
+	}
+	if err := application.ConfigurePhpMyAdmin(3306, server, false); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("phpMyAdmin configured on phpmyadmin.test")
+}
+
+func handlePortsCommand(application *app.Application, args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: workbench ports <port>")
+		os.Exit(1)
+	}
+	var port int
+	if _, err := fmt.Sscanf(args[0], "%d", &port); err != nil || port <= 0 {
+		fmt.Fprintf(os.Stderr, "Invalid port: %s\n", args[0])
+		os.Exit(1)
+	}
+	free, owner, hasOwner := application.CheckPort(port)
+	if free {
+		fmt.Printf("Port %d is free\n", port)
+		return
+	}
+	if hasOwner {
+		fmt.Printf("Port %d is in use by %s (pid %d)\n", port, owner.Name, owner.PID)
+	} else {
+		fmt.Printf("Port %d is in use\n", port)
 	}
 }

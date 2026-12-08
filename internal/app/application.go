@@ -11,12 +11,23 @@ import (
 	"github.com/akilama471/WorkBench/internal/database"
 	"github.com/akilama471/WorkBench/internal/filesystem"
 	"github.com/akilama471/WorkBench/internal/logger"
+	"github.com/akilama471/WorkBench/internal/network"
 	pkg "github.com/akilama471/WorkBench/internal/package"
 	"github.com/akilama471/WorkBench/internal/process"
 	"github.com/akilama471/WorkBench/internal/project"
+	"github.com/akilama471/WorkBench/internal/runtime/node"
+	"github.com/akilama471/WorkBench/internal/runtime/php"
+	"github.com/akilama471/WorkBench/internal/runtime/python"
+	"github.com/akilama471/WorkBench/internal/service"
 	"github.com/akilama471/WorkBench/internal/service/apache"
+	"github.com/akilama471/WorkBench/internal/service/mailpit"
 	"github.com/akilama471/WorkBench/internal/service/mariadb"
 	"github.com/akilama471/WorkBench/internal/service/mysql"
+	"github.com/akilama471/WorkBench/internal/service/nginx"
+	"github.com/akilama471/WorkBench/internal/service/phpcgi"
+	"github.com/akilama471/WorkBench/internal/site"
+	"github.com/akilama471/WorkBench/internal/ssl"
+	"github.com/akilama471/WorkBench/internal/tool/phpmyadmin"
 	"github.com/akilama471/WorkBench/pkg/events"
 )
 
@@ -29,13 +40,19 @@ type Application struct {
 	config  *config.Manager
 
 	ServiceManager *core.ServiceManager
+	Orchestrator   *core.Orchestrator
 	RuntimeManager *core.RuntimeManager
+	NodeRuntime    *node.Runtime
+	PythonRuntime  *python.Runtime
 	Environment    *core.EnvironmentManager
 	ProjectManager *project.Manager
 	PackageManager *pkg.Manager
 	ConfigManager  *config.Manager
 	ConfigWriter   *config.Writer
 	ConfigLoader   *config.Loader
+	SSLManager     *ssl.Manager
+	SiteManager    *site.Manager
+	PhpMyAdmin     *phpmyadmin.Tool
 }
 
 func New(rootDir string) (*Application, error) {
@@ -55,21 +72,27 @@ func New(rootDir string) (*Application, error) {
 
 	serviceManager := core.NewServiceManager()
 
-	apacheSvc := apache.NewService(paths, processMgr, log)
-	mariadbSvc := mariadb.NewService(paths, processMgr, log)
-	mysqlSvc := mysql.NewService(paths, processMgr, log)
+	busOpt := service.WithEventBus(eventBus)
+	apacheSvc := apache.NewService(paths, processMgr, log, busOpt)
+	nginxSvc := nginx.NewService(paths, processMgr, log, busOpt)
+	mariadbSvc := mariadb.NewService(paths, processMgr, log, busOpt)
+	mysqlSvc := mysql.NewService(paths, processMgr, log, busOpt)
+	mailpitSvc := mailpit.NewService(paths, processMgr, log, busOpt)
+	phpcgiSvc := phpcgi.NewService(paths, processMgr, log, busOpt)
 
-	if err := serviceManager.Register(apacheSvc); err != nil {
-		log.Warn(logger.CategoryApplication, "failed to register Apache service", "error", err)
-	}
-	if err := serviceManager.Register(mariadbSvc); err != nil {
-		log.Warn(logger.CategoryApplication, "failed to register MariaDB service", "error", err)
-	}
-	if err := serviceManager.Register(mysqlSvc); err != nil {
-		log.Warn(logger.CategoryApplication, "failed to register MySQL service", "error", err)
+	for _, svc := range []service.Service{apacheSvc, nginxSvc, mariadbSvc, mysqlSvc, mailpitSvc, phpcgiSvc} {
+		if err := serviceManager.Register(svc); err != nil {
+			log.Warn(logger.CategoryApplication, "failed to register service", "id", svc.ID(), "error", err)
+		}
 	}
 
+	orchestrator := core.NewOrchestrator(serviceManager.Manager(), log)
 	runtimeManager := core.NewRuntimeManager(paths, log)
+	nodeRT := node.NewRuntime(paths, log)
+	pythonRT := python.NewRuntime(paths, log)
+	sslMgr := ssl.NewManager(paths)
+	siteMgr := site.NewManager(paths, nil, sslMgr)
+	pmaTool := phpmyadmin.NewTool(paths, siteMgr)
 
 	projectManager := project.NewManager()
 	packageManager := pkg.NewManager(paths, log)
@@ -81,13 +104,19 @@ func New(rootDir string) (*Application, error) {
 		process:        processMgr,
 		config:         configMgr,
 		ServiceManager: serviceManager,
+		Orchestrator:   orchestrator,
 		RuntimeManager: runtimeManager,
+		NodeRuntime:    nodeRT,
+		PythonRuntime:  pythonRT,
 		Environment:    envManager,
 		ProjectManager: projectManager,
 		PackageManager: packageManager,
 		ConfigManager:  configMgr,
 		ConfigWriter:   configWriter,
 		ConfigLoader:   configLoader,
+		SSLManager:     sslMgr,
+		SiteManager:    siteMgr,
+		PhpMyAdmin:     pmaTool,
 	}
 
 	return app, nil
@@ -116,6 +145,8 @@ func (a *Application) OpenDatabase() error {
 	}
 
 	a.db = db
+	a.SiteManager = site.NewManager(a.paths, db, a.SSLManager)
+	a.PhpMyAdmin = phpmyadmin.NewTool(a.paths, a.SiteManager)
 	a.log.Info(logger.CategoryDatabase, "database opened", "path", dbPath)
 	return nil
 }
@@ -155,27 +186,22 @@ func (a *Application) Close() error {
 func (a *Application) StartService(id string) error {
 	a.log.Info(logger.CategoryService, "starting service", "id", id)
 
-	if id == "mariadb" && a.isServiceRunning("mysql") {
-		return fmt.Errorf("cannot start MariaDB: MySQL is currently running on port 3306. Stop MySQL first ('workbench stop mysql')")
-	}
-	if id == "mysql" && a.isServiceRunning("mariadb") {
-		return fmt.Errorf("cannot start MySQL: MariaDB is currently running on port 3306. Stop MariaDB first ('workbench stop mariadb')")
-	}
-
-	if id == "apache" {
+	if id == "apache" || id == "nginx" {
 		if phpVersion, err := a.CurrentPHPVersion(); err == nil && phpVersion != "" && phpVersion != "none" {
-			if apacheSvc, err := a.ServiceManager.GetService("apache"); err == nil {
-				if configurable, ok := apacheSvc.(interface{ ConfigurePHP(string) error }); ok {
-					phpPath := filepath.Dir(a.RuntimeManager.PHP().PHPBinaryPath(phpVersion))
-					if confErr := configurable.ConfigurePHP(phpPath); confErr != nil {
-						a.log.Warn(logger.CategoryService, "failed to auto-configure Apache for PHP before starting", "error", confErr)
+			phpPath := filepath.Dir(a.RuntimeManager.PHP().PHPBinaryPath(phpVersion))
+			if id == "apache" {
+				if apacheSvc, err := a.ServiceManager.GetService("apache"); err == nil {
+					if configurable, ok := apacheSvc.(interface{ ConfigurePHP(string) error }); ok {
+						if confErr := configurable.ConfigurePHP(phpPath); confErr != nil {
+							a.log.Warn(logger.CategoryService, "failed to auto-configure Apache for PHP before starting", "error", confErr)
+						}
 					}
 				}
 			}
 		}
 	}
 
-	err := a.ServiceManager.Start(id)
+	err := a.Orchestrator.Start(id)
 	if err == nil {
 		a.events.Publish(events.Event{Type: events.ServiceStarted, Payload: id})
 	} else {
@@ -186,7 +212,7 @@ func (a *Application) StartService(id string) error {
 
 func (a *Application) StopService(id string) error {
 	a.log.Info(logger.CategoryService, "stopping service", "id", id)
-	err := a.ServiceManager.Stop(id)
+	err := a.Orchestrator.Stop(id)
 	if err == nil {
 		a.events.Publish(events.Event{Type: events.ServiceStopped, Payload: id})
 	} else {
@@ -197,13 +223,7 @@ func (a *Application) StopService(id string) error {
 
 func (a *Application) RestartService(id string) error {
 	a.log.Info(logger.CategoryService, "restarting service", "id", id)
-
-	if err := a.StopService(id); err != nil && err.Error() != "service is not running" && !strings.Contains(err.Error(), "service is not running") {
-		// We ignore "not running" errors because we just want to ensure it's stopped before starting
-		a.log.Warn(logger.CategoryService, "warning during stop phase of restart", "error", err)
-	}
-
-	err := a.StartService(id)
+	err := a.Orchestrator.Restart(id)
 	if err == nil {
 		a.events.Publish(events.Event{Type: events.ServiceStatusChanged, Payload: id})
 	}
@@ -244,9 +264,17 @@ func (a *Application) SwitchPHPVersion(version string) error {
 		return err
 	}
 
+	phpPath := filepath.Dir(a.RuntimeManager.PHP().PHPBinaryPath(version))
+	if iniErr := php.EnsureINI(phpPath, php.INIOptions{
+		ErrorLog: filepath.Join(a.Paths().PHPLogs(), "php_errors.log"),
+		SMTPHost: "127.0.0.1",
+		SMTPPort: 1025,
+	}); iniErr != nil {
+		a.log.Warn(logger.CategoryRuntime, "Failed to update php.ini for PHP", "error", iniErr)
+	}
+
 	if apacheSvc, err := a.ServiceManager.GetService("apache"); err == nil {
 		if configurable, ok := apacheSvc.(interface{ ConfigurePHP(string) error }); ok {
-			phpPath := filepath.Dir(a.RuntimeManager.PHP().PHPBinaryPath(version))
 			if confErr := configurable.ConfigurePHP(phpPath); confErr != nil {
 				a.log.Warn(logger.CategoryRuntime, "Failed to configure Apache for PHP", "error", confErr)
 				return fmt.Errorf("failed to configure Apache for PHP: %w", confErr)
@@ -255,6 +283,13 @@ func (a *Application) SwitchPHPVersion(version string) error {
 	}
 
 	a.events.Publish(events.Event{Type: events.PHPVersionChanged, Payload: version})
+
+	if a.isServiceRunning("php-cgi") {
+		a.log.Info(logger.CategoryRuntime, "restarting PHP FastCGI for PHP change", "php", version)
+		if restartErr := a.RestartService("php-cgi"); restartErr != nil {
+			a.log.Warn(logger.CategoryRuntime, "php-cgi restart after PHP switch failed", "error", restartErr)
+		}
+	}
 
 	if a.isServiceRunning("apache") {
 		a.log.Info(logger.CategoryRuntime, "restarting Apache for PHP change", "php", version)
@@ -483,4 +518,103 @@ func (a *Application) RemoveProject(path string) error {
 	}
 
 	return nil
+}
+
+// AddSite registers a virtual host and renders its Apache/Nginx config.
+func (a *Application) AddSite(s *site.Site) error {
+	if a.SiteManager == nil {
+		return fmt.Errorf("site manager not initialized")
+	}
+	return a.SiteManager.Add(s)
+}
+
+// ListSites returns all configured virtual hosts.
+func (a *Application) ListSites() ([]*site.Site, error) {
+	if a.SiteManager == nil {
+		return nil, nil
+	}
+	return a.SiteManager.List()
+}
+
+// RemoveSite deletes a virtual host by domain.
+func (a *Application) RemoveSite(domain string) error {
+	if a.SiteManager == nil {
+		return fmt.Errorf("site manager not initialized")
+	}
+	return a.SiteManager.Remove(domain)
+}
+
+// SyncHosts writes all managed virtual host domains into the OS hosts file.
+// Requires Administrator / root privileges.
+func (a *Application) SyncHosts() error {
+	domains, err := a.ListSites()
+	if err != nil {
+		return err
+	}
+	var list []string
+	for _, s := range domains {
+		list = append(list, s.Domain)
+		list = append(list, s.Aliases...)
+	}
+	return site.SyncHosts(site.SystemHostsPath(), list)
+}
+
+// TrustSSLCA installs the WorkBench local Root CA into the OS trust store.
+func (a *Application) TrustSSLCA() error {
+	return a.SSLManager.TrustCA()
+}
+
+// UntrustSSLCA removes the WorkBench local Root CA from the OS trust store.
+func (a *Application) UntrustSSLCA() error {
+	return a.SSLManager.UntrustCA()
+}
+
+// CheckPort reports whether port is free and, if busy, returns its owner info.
+func (a *Application) CheckPort(port int) (bool, network.OwnerInfo, bool) {
+	if network.IsFree(port) {
+		return true, network.OwnerInfo{}, false
+	}
+	owner, ok := network.Owner(port)
+	return false, owner, ok
+}
+
+// ListNodeVersions returns installed Node.js versions.
+func (a *Application) ListNodeVersions() ([]string, error) {
+	vers, err := a.NodeRuntime.InstalledVersions()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(vers))
+	for i, v := range vers {
+		out[i] = v.Version
+	}
+	return out, nil
+}
+
+// SwitchNodeVersion activates a Node.js version.
+func (a *Application) SwitchNodeVersion(version string) error {
+	return a.NodeRuntime.Use(version)
+}
+
+// ListPythonVersions returns installed Python versions.
+func (a *Application) ListPythonVersions() ([]string, error) {
+	vers, err := a.PythonRuntime.InstalledVersions()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(vers))
+	for i, v := range vers {
+		out[i] = v.Version
+	}
+	return out, nil
+}
+
+// SwitchPythonVersion activates a Python version.
+func (a *Application) SwitchPythonVersion(version string) error {
+	return a.PythonRuntime.Use(version)
+}
+
+// ConfigurePhpMyAdmin generates phpMyAdmin config and registers phpmyadmin.test.
+func (a *Application) ConfigurePhpMyAdmin(dbPort int, webServer string, sslEnabled bool) error {
+	return a.PhpMyAdmin.Configure(dbPort, webServer, sslEnabled)
 }
