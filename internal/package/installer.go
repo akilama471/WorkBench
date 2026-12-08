@@ -14,15 +14,17 @@ import (
 
 var versionRegex = regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?)\b`)
 
-// InstallLocalZip extracts a local ZIP archive for a service (apache, mariadb, php)
-// and installs it to application-root/bin/<service>/<version>/.
+// InstallLocalZip extracts a local ZIP archive for a supported service/runtime/tool
+// and installs it to application-root/bin/<service>/<version>/ (or apps/phpmyadmin/<version>/).
 func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
 	svc := strings.ToLower(strings.TrimSpace(serviceType))
-	if svc != "apache" && svc != "mariadb" && svc != "mysql" && svc != "php" && svc != "httpd" {
-		return "", fmt.Errorf("unsupported service type '%s': expected apache, mariadb, mysql, or php", serviceType)
-	}
 	if svc == "httpd" {
 		svc = "apache"
+	}
+	switch svc {
+	case "apache", "nginx", "mariadb", "mysql", "mailpit", "php", "node", "python", "phpmyadmin":
+	default:
+		return "", fmt.Errorf("unsupported service type '%s': expected apache, nginx, mariadb, mysql, mailpit, php, node, python, or phpmyadmin", serviceType)
 	}
 
 	zipAbs, err := filepath.Abs(zipPath)
@@ -37,19 +39,10 @@ func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
 
 	// Fail early if version is already installed (guessed from zip name)
 	if guessVersion := detectServiceVersion(svc, zipAbs, ""); guessVersion != "" {
-		var checkDir string
-		switch svc {
-		case "apache":
-			checkDir = m.paths.ApacheBin(guessVersion)
-		case "mariadb":
-			checkDir = m.paths.MariaDBBin(guessVersion)
-		case "mysql":
-			checkDir = m.paths.MySQLBin(guessVersion)
-		case "php":
-			checkDir = m.paths.PHPBin(guessVersion)
-		}
-		if _, err := os.Stat(checkDir); err == nil {
-			return "", fmt.Errorf("validation failed: version %s is already installed", guessVersion)
+		if checkDir := m.targetDirFor(svc, guessVersion); checkDir != "" {
+			if _, err := os.Stat(checkDir); err == nil {
+				return "", fmt.Errorf("validation failed: version %s is already installed", guessVersion)
+			}
 		}
 	}
 
@@ -68,18 +61,7 @@ func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
 	}
 
 	version := detectServiceVersion(svc, zipAbs, sourceDir)
-
-	var targetDir string
-	switch svc {
-	case "apache":
-		targetDir = m.paths.ApacheBin(version)
-	case "mariadb":
-		targetDir = m.paths.MariaDBBin(version)
-	case "mysql":
-		targetDir = m.paths.MySQLBin(version)
-	case "php":
-		targetDir = m.paths.PHPBin(version)
-	}
+	targetDir := m.targetDirFor(svc, version)
 
 	if err := os.MkdirAll(filepath.Dir(targetDir), 0o755); err != nil {
 		return "", fmt.Errorf("failed to create target bin directory: %w", err)
@@ -136,12 +118,22 @@ func detectServiceVersion(svc, zipPath, sourceDir string) string {
 	switch svc {
 	case "apache":
 		return "2.4.63"
+	case "nginx":
+		return "1.27.3"
 	case "mariadb":
 		return "11.7.2"
 	case "mysql":
 		return "8.0.36"
+	case "mailpit":
+		return "1.21.0"
 	case "php":
 		return "8.3.30"
+	case "node":
+		return "22.0.0"
+	case "python":
+		return "3.12.0"
+	case "phpmyadmin":
+		return "5.2.1"
 	default:
 		return "1.0.0"
 	}
@@ -163,6 +155,10 @@ func validateExtractedService(svc, sourceDir string) error {
 		if !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "httpd") {
 			return fmt.Errorf("missing httpd executable in bin/ folder")
 		}
+	case "nginx":
+		if !fileExistsWithoutExt(sourceDir, "nginx") && !fileExistsWithoutExt(filepath.Join(sourceDir, "sbin"), "nginx") {
+			return fmt.Errorf("missing nginx executable in root or sbin/ folder")
+		}
 	case "mariadb":
 		if !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "mariadbd") && !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "mysqld") {
 			return fmt.Errorf("missing mariadbd or mysqld executable in bin/ folder")
@@ -171,12 +167,53 @@ func validateExtractedService(svc, sourceDir string) error {
 		if !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "mysqld") {
 			return fmt.Errorf("missing mysqld executable in bin/ folder")
 		}
+	case "mailpit":
+		if !fileExistsWithoutExt(sourceDir, "mailpit") {
+			return fmt.Errorf("missing mailpit executable in root directory")
+		}
 	case "php":
 		if !fileExistsWithoutExt(sourceDir, "php") {
 			return fmt.Errorf("missing php executable in root directory")
 		}
+	case "node":
+		if !fileExistsWithoutExt(sourceDir, "node") && !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "node") {
+			return fmt.Errorf("missing node executable in root or bin/ folder")
+		}
+	case "python":
+		if !fileExistsWithoutExt(sourceDir, "python") && !fileExistsWithoutExt(sourceDir, "python3") && !fileExistsWithoutExt(filepath.Join(sourceDir, "bin"), "python3") {
+			return fmt.Errorf("missing python executable in root or bin/ folder")
+		}
+	case "phpmyadmin":
+		if _, err := os.Stat(filepath.Join(sourceDir, "index.php")); err != nil {
+			return fmt.Errorf("missing index.php in phpMyAdmin root directory")
+		}
 	}
 	return nil
+}
+
+func (m *Manager) targetDirFor(svc, version string) string {
+	switch svc {
+	case "apache":
+		return m.paths.ApacheBin(version)
+	case "nginx":
+		return m.paths.NginxBin(version)
+	case "mariadb":
+		return m.paths.MariaDBBin(version)
+	case "mysql":
+		return m.paths.MySQLBin(version)
+	case "mailpit":
+		return m.paths.MailpitBin(version)
+	case "php":
+		return m.paths.PHPBin(version)
+	case "node":
+		return m.paths.NodeBin(version)
+	case "python":
+		return m.paths.PythonBin(version)
+	case "phpmyadmin":
+		return filepath.Join(m.paths.PhpMyAdminDir(), version)
+	default:
+		return ""
+	}
 }
 
 func (m *Manager) postInstallSetup(svc, targetDir string) error {
@@ -196,6 +233,9 @@ func (m *Manager) postInstallSetup(svc, targetDir string) error {
 		}
 	case "apache":
 		os.MkdirAll(filepath.Join(targetDir, "logs"), 0o755)
+	case "nginx":
+		os.MkdirAll(filepath.Join(targetDir, "logs"), 0o755)
+		os.MkdirAll(filepath.Join(targetDir, "temp"), 0o755)
 	case "mariadb", "mysql":
 		os.MkdirAll(filepath.Join(targetDir, "data"), 0o755)
 	}
