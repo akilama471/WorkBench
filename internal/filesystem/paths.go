@@ -120,6 +120,70 @@ func (p *Paths) CacheDownloads() string {
 	return filepath.Join(p.Cache(), "downloads")
 }
 
+func (p *Paths) Apps() string {
+	return filepath.Join(p.root, "apps")
+}
+
+func (p *Paths) NginxBin(version string) string {
+	return filepath.Join(p.Bin(), "nginx", version)
+}
+
+func (p *Paths) MailpitBin(version string) string {
+	return filepath.Join(p.Bin(), "mailpit", version)
+}
+
+func (p *Paths) NodeBin(version string) string {
+	return filepath.Join(p.Bin(), "node", version)
+}
+
+func (p *Paths) PythonBin(version string) string {
+	return filepath.Join(p.Bin(), "python", version)
+}
+
+func (p *Paths) ActiveNode() string {
+	return filepath.Join(p.Active(), "node")
+}
+
+func (p *Paths) ActivePython() string {
+	return filepath.Join(p.Active(), "python")
+}
+
+func (p *Paths) NginxConfig() string {
+	return filepath.Join(p.Etc(), "nginx")
+}
+
+func (p *Paths) MailpitConfig() string {
+	return filepath.Join(p.Etc(), "mailpit")
+}
+
+func (p *Paths) SSLDir() string {
+	return filepath.Join(p.Etc(), "ssl")
+}
+
+func (p *Paths) SSLCADir() string {
+	return filepath.Join(p.SSLDir(), "ca")
+}
+
+func (p *Paths) SSLSitesDir() string {
+	return filepath.Join(p.SSLDir(), "sites")
+}
+
+func (p *Paths) MailpitData() string {
+	return filepath.Join(p.Data(), "mailpit")
+}
+
+func (p *Paths) NginxLogs() string {
+	return filepath.Join(p.Logs(), "nginx")
+}
+
+func (p *Paths) MailpitLogs() string {
+	return filepath.Join(p.Logs(), "mailpit")
+}
+
+func (p *Paths) PhpMyAdminDir() string {
+	return filepath.Join(p.Apps(), "phpmyadmin")
+}
+
 func (p *Paths) CacheExtract() string {
 	return filepath.Join(p.Cache(), "extract")
 }

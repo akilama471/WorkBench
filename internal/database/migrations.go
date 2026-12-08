@@ -135,5 +135,41 @@ func getMigrations() []Migration {
 				return err
 			},
 		},
+		{
+			Version:     5,
+			Description: "create service_ports table",
+			Up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS service_ports (
+						service_id TEXT NOT NULL,
+						port_name TEXT NOT NULL,
+						port INTEGER NOT NULL,
+						PRIMARY KEY (service_id, port_name)
+					)
+				`)
+				return err
+			},
+		},
+		{
+			Version:     6,
+			Description: "create sites table",
+			Up: func(tx *sql.Tx) error {
+				_, err := tx.Exec(`
+					CREATE TABLE IF NOT EXISTS sites (
+						id INTEGER PRIMARY KEY AUTOINCREMENT,
+						name TEXT NOT NULL,
+						domain TEXT NOT NULL UNIQUE,
+						document_root TEXT NOT NULL,
+						project_id INTEGER,
+						web_server TEXT NOT NULL DEFAULT 'apache',
+						php_version TEXT,
+						ssl_enabled INTEGER NOT NULL DEFAULT 0,
+						aliases TEXT,
+						created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+					)
+				`)
+				return err
+			},
+		},
 	}
 }
