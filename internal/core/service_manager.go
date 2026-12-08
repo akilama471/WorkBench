@@ -16,6 +16,10 @@ func NewServiceManager() *ServiceManager {
 	}
 }
 
+func (sm *ServiceManager) Manager() *svcmgr.Manager {
+	return sm.manager
+}
+
 func (sm *ServiceManager) Register(svc svcmgr.Service) error {
 	return sm.manager.Register(svc)
 }

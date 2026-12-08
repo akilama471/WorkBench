@@ -18,6 +18,7 @@ func (m *mockService) ID() string        { return m.id }
 func (m *mockService) Name() string      { return m.name }
 func (m *mockService) Status() Status    { return m.status }
 func (m *mockService) IsInstalled() bool { return m.installed }
+func (m *mockService) Port() int         { return 0 }
 func (m *mockService) Start() error {
 	if m.startErr != nil {
 		return m.startErr

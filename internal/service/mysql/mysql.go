@@ -1,278 +1,283 @@
 package mysql
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
+	"time"
 
+	"github.com/akilama471/WorkBench/internal/config"
 	"github.com/akilama471/WorkBench/internal/filesystem"
 	"github.com/akilama471/WorkBench/internal/logger"
 	"github.com/akilama471/WorkBench/internal/process"
 	"github.com/akilama471/WorkBench/internal/service"
+	"github.com/akilama471/WorkBench/internal/service/common"
 )
 
+const defaultPort = 3306
+
+// Service supervises MySQL using the shared service.Supervisor.
 type Service struct {
-	paths   *filesystem.Paths
-	process process.Manager
-	log     *logger.Logger
-	status  service.Status
-	pid     int
+	*service.Supervisor
+	env *service.Env
+	def *Definition
 }
 
-func NewService(paths *filesystem.Paths, proc process.Manager, log *logger.Logger) *Service {
+// NewService creates a supervised MySQL service.
+func NewService(paths *filesystem.Paths, proc process.Manager, log *logger.Logger, opts ...service.SupervisorOption) *Service {
+	env := &service.Env{
+		Paths:   paths,
+		Process: proc,
+		Log:     log,
+	}
+	def := &Definition{}
 	return &Service{
-		paths:   paths,
-		process: proc,
-		log:     log,
-		status:  service.StatusUnknown,
+		Supervisor: service.NewSupervisor(def, env, opts...),
+		env:        env,
+		def:        def,
 	}
 }
 
-func (s *Service) ID() string   { return "mysql" }
-func (s *Service) Name() string { return "MySQL" }
-
-func (s *Service) Port() int {
-	return 3306 // Default port
-}
-
+// IsInstalled reports whether a MySQL binary directory exists.
 func (s *Service) IsInstalled() bool {
-	binDir := s.resolveBinDir()
+	binDir, _ := s.def.resolveBinDir(s.env)
 	info, err := os.Stat(binDir)
 	return err == nil && info.IsDir()
 }
 
-func (s *Service) Start() error {
-	s.log.Info(logger.CategoryService, "starting MySQL")
-
-	if !s.IsInstalled() {
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceNotInstalled)
-	}
-
-	if s.status == service.StatusRunning {
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceAlreadyRunning)
-	}
-
-	s.status = service.StatusStarting
-
-	if err := s.ensureDataDir(); err != nil {
-		s.status = service.StatusError
-		return fmt.Errorf("failed to prepare MySQL data directory: %w", err)
-	}
-
-	mysqld := s.resolveExecutable()
-	if mysqld == "" {
-		s.status = service.StatusError
-		return fmt.Errorf("MySQL mysqld executable not found")
-	}
-
-	dataDir := s.paths.MySQLData()
-	config := s.resolveConfig()
-
-	args := []string{
-		"--datadir=" + dataDir,
-		"--port=3306",
-		"--pid-file=" + filepath.Join(dataDir, "mysql.pid"),
-	}
-
-	if config != "" {
-		args = append(args, "--defaults-file="+config)
-	}
-
-	procConfig := process.StartConfig{
-		Executable: mysqld,
-		Args:       args,
-		Directory:  s.resolveBinDir(),
-	}
-
-	proc, err := s.process.Start(procConfig)
-	if err != nil {
-		s.status = service.StatusError
-		return fmt.Errorf("failed to start MySQL: %w", err)
-	}
-
-	s.pid = proc.PID
-	s.status = service.StatusRunning
-	s.log.Info(logger.CategoryService, "MySQL started", "pid", s.pid)
-	return nil
+// ErrorLogPath returns the MySQL error log file path.
+func (s *Service) ErrorLogPath() string {
+	return filepath.Join(s.env.Paths.MySQLLogs(), "error.log")
 }
 
-func (s *Service) Stop() error {
-	s.log.Info(logger.CategoryService, "stopping MySQL")
-
-	if s.pid == 0 {
-		s.pid = s.readPIDFile()
-	}
-
-	if s.pid == 0 || !s.process.IsRunning(s.pid) {
-		s.status = service.StatusStopped
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceNotRunning)
-	}
-
-	s.status = service.StatusStopping
-
-	if err := s.process.Stop(s.pid); err != nil {
-		s.status = service.StatusError
-		return fmt.Errorf("failed to stop MySQL: %w", err)
-	}
-
-	s.status = service.StatusStopped
-	s.pid = 0
-	s.log.Info(logger.CategoryService, "MySQL stopped")
-	return nil
+// DataDirectory returns the MySQL data directory path.
+func (s *Service) DataDirectory() string {
+	return s.env.Paths.MySQLData()
 }
 
-func (s *Service) Restart() error {
-	if err := s.Stop(); err != nil && !errors.Is(err, service.ErrServiceNotRunning) {
-		return fmt.Errorf("failed to restart MySQL (stop phase): %w", err)
+// SetPort configures the TCP port for MySQL.
+func (s *Service) SetPort(port int) {
+	if s.env.Ports == nil {
+		s.env.Ports = make(map[string]int)
 	}
-	return s.Start()
+	s.env.Ports["tcp"] = port
 }
 
-func (s *Service) Status() service.Status {
-	if s.status == service.StatusRunning && s.pid > 0 {
-		if !s.process.IsRunning(s.pid) {
-			s.status = service.StatusStopped
-			s.pid = 0
-		}
-		return s.status
-	}
+// Definition declares MySQL's lifecycle for service.Supervisor.
+type Definition struct{}
 
-	if pid := s.readPIDFile(); pid > 0 && s.process.IsRunning(pid) {
-		s.pid = pid
-		s.status = service.StatusRunning
-		return s.status
-	}
-
-	return s.status
+func (d *Definition) ID() string   { return "mysql" }
+func (d *Definition) Name() string { return "MySQL" }
+func (d *Definition) Kind() service.Kind {
+	return service.KindDatabase
 }
 
-func (s *Service) readPIDFile() int {
-	dataDir := s.paths.MySQLData()
-	pidPath := filepath.Join(dataDir, "mysql.pid")
-
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
-		// Fallback to finding any .pid file (e.g. DESKTOP-XXX.pid from older versions)
-		entries, err2 := os.ReadDir(dataDir)
-		if err2 == nil {
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".pid") {
-					data, err = os.ReadFile(filepath.Join(dataDir, e.Name()))
-					break
-				}
-			}
-		}
-	}
-
-	if err != nil {
-		return 0
-	}
-	var pid int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err != nil {
-		return 0
-	}
-	return pid
+func (d *Definition) Ports(env *service.Env) []service.PortSpec {
+	return []service.PortSpec{{Name: "tcp", Port: env.Port("tcp", defaultPort)}}
 }
 
-func (s *Service) resolveBinDir() string {
-	mysqlBase := filepath.Join(s.paths.Bin(), "mysql")
+func (d *Definition) Dependencies() []string { return nil }
+func (d *Definition) Conflicts() []string    { return []string{"mariadb"} }
 
-	activeFile := filepath.Join(s.paths.Active(), "mysql")
-	if data, err := os.ReadFile(activeFile); err == nil {
-		activeVersion := strings.TrimSpace(string(data))
-		targetDir := filepath.Join(mysqlBase, activeVersion)
-		if info, err := os.Stat(targetDir); err == nil && info.IsDir() {
-			return targetDir
-		}
-	}
-
-	subDirs, err := os.ReadDir(mysqlBase)
-	if err == nil {
-		for _, sd := range subDirs {
-			if sd.IsDir() {
-				return filepath.Join(mysqlBase, sd.Name())
-			}
-		}
-		return mysqlBase
-	}
-	return mysqlBase
+func (d *Definition) resolveBinDir(env *service.Env) (string, string) {
+	return common.ResolveActiveOrLatestBinDir(
+		filepath.Join(env.Paths.Bin(), "mysql"),
+		filepath.Join(env.Paths.Active(), "mysql"),
+		filepath.Join("bin", "mysqld.exe"),
+		filepath.Join("bin", "mysqld"),
+		"mysqld.exe",
+		"mysqld",
+	)
 }
 
-func (s *Service) resolveExecutable() string {
-	binDir := s.resolveBinDir()
-
-	candidates := []string{
-		filepath.Join(binDir, "mysqld.exe"),
-		filepath.Join(binDir, "bin", "mysqld.exe"),
-		filepath.Join(binDir, "mysqld"),
-		filepath.Join(binDir, "bin", "mysqld"),
+func (d *Definition) Resolve(env *service.Env) (*service.Installation, error) {
+	binDir, ver := d.resolveBinDir(env)
+	if info, err := os.Stat(binDir); err != nil || !info.IsDir() {
+		return nil, service.ErrServiceNotInstalled
 	}
-
-	for _, path := range candidates {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
+	exe := common.ResolveExecutable(binDir,
+		filepath.Join("bin", "mysqld.exe"),
+		"mysqld.exe",
+		filepath.Join("bin", "mysqld"),
+		"mysqld",
+	)
+	if exe == "" {
+		return nil, fmt.Errorf("MySQL mysqld executable not found in %s", binDir)
 	}
-	return ""
+	conf := common.ResolveExecutable(env.Paths.MySQLConfig(), "my.ini", "my.cnf")
+	return &service.Installation{
+		BinDir:     binDir,
+		Executable: exe,
+		ConfigPath: conf,
+		DataDir:    env.Paths.MySQLData(),
+		Version:    ver,
+	}, nil
 }
 
-func (s *Service) resolveConfig() string {
-	conf := filepath.Join(s.paths.MySQLConfig(), "my.ini")
-	if _, err := os.Stat(conf); err == nil {
-		return conf
+func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error {
+	if err := d.ensureConfig(env, inst); err != nil {
+		return fmt.Errorf("prepare MySQL config: %w", err)
 	}
-	conf = filepath.Join(s.paths.MySQLConfig(), "my.cnf")
-	if _, err := os.Stat(conf); err == nil {
-		return conf
-	}
-	return ""
-}
 
-func (s *Service) ensureDataDir() error {
-	dataDir := s.paths.MySQLData()
+	dataDir := inst.DataDir
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return err
 	}
-
-	// Check if the system tables exist
 	mysqlDir := filepath.Join(dataDir, "mysql")
 	if info, err := os.Stat(mysqlDir); err == nil && info.IsDir() {
 		return nil
 	}
 
-	s.log.Info(logger.CategoryService, "initializing MySQL data directory", "dir", dataDir)
-
-	mysqldExe := s.resolveExecutable()
-	if mysqldExe == "" {
-		return fmt.Errorf("mysqld executable not found")
+	if env.Log != nil {
+		env.Log.Info(logger.CategoryService, "initializing MySQL data directory", "dir", dataDir)
 	}
 
-	cmd := exec.Command(mysqldExe, "--initialize-insecure", "--datadir="+dataDir)
-	cmd.Dir = filepath.Dir(mysqldExe)
-	if err := cmd.Run(); err != nil {
-		// Fallback to older mysql_install_db for older versions
-		installDbExe := filepath.Join(filepath.Dir(mysqldExe), "mysql_install_db.exe")
-		if _, err2 := os.Stat(installDbExe); err2 == nil {
-			cmd2 := exec.Command(installDbExe, "--datadir="+dataDir)
-			cmd2.Dir = filepath.Dir(mysqldExe)
-			if err3 := cmd2.Run(); err3 != nil {
-				return fmt.Errorf("failed to run mysql_install_db: %w", err3)
-			}
-			return nil
-		}
-		return fmt.Errorf("failed to initialize mysql data dir: %w", err)
+	out, err := env.Process.Run(process.StartConfig{
+		Executable: inst.Executable,
+		Args:       []string{"--initialize-insecure", "--datadir=" + dataDir},
+		Directory:  inst.BinDir,
+		Timeout:    60 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to initialize mysql data dir: %w (%s)", err, string(out))
 	}
-
 	return nil
 }
 
-func (s *Service) ErrorLogPath() string {
-	return filepath.Join(s.paths.MySQLLogs(), "error.log")
+func (d *Definition) Validate(env *service.Env, inst *service.Installation) error {
+	return nil
 }
 
-func (s *Service) DataDirectory() string {
-	return s.paths.MySQLData()
+func (d *Definition) Command(env *service.Env, inst *service.Installation) process.StartConfig {
+	port := env.Port("tcp", defaultPort)
+	var args []string
+	// --defaults-file must be the very first argument for mysqld.
+	if inst.ConfigPath != "" {
+		args = append(args, "--defaults-file="+inst.ConfigPath)
+	}
+	args = append(args,
+		"--datadir="+inst.DataDir,
+		fmt.Sprintf("--port=%d", port),
+		"--pid-file="+filepath.Join(inst.DataDir, "mysql.pid"),
+		"--log-error="+filepath.Join(env.Paths.MySQLLogs(), "error.log"),
+	)
+	return process.StartConfig{
+		Executable: inst.Executable,
+		Args:       args,
+		Directory:  inst.BinDir,
+	}
+}
+
+func (d *Definition) Shutdown(env *service.Env, inst *service.Installation, pid int) error {
+	if inst == nil {
+		return fmt.Errorf("no installation")
+	}
+	adminExe := common.ResolveExecutable(inst.BinDir,
+		filepath.Join("bin", "mysqladmin.exe"),
+		filepath.Join("bin", "mysqladmin"),
+	)
+	if adminExe == "" {
+		return fmt.Errorf("mysqladmin not found")
+	}
+	port := env.Port("tcp", defaultPort)
+	_, err := env.Process.Run(process.StartConfig{
+		Executable: adminExe,
+		Args: []string{
+			"--protocol=tcp",
+			fmt.Sprintf("-P%d", port),
+			"-u", "root",
+			"shutdown",
+		},
+		Directory: inst.BinDir,
+		Timeout:   15 * time.Second,
+	})
+	return err
+}
+
+func (d *Definition) Probe(env *service.Env, inst *service.Installation) service.HealthProbe {
+	return service.TCPProbe{Host: "127.0.0.1", Port: env.Port("tcp", defaultPort)}
+}
+
+func (d *Definition) PIDFile(env *service.Env, inst *service.Installation) string {
+	return common.FindAnyPIDFile(env.Paths.MySQLData(), "mysql.pid")
+}
+
+func (d *Definition) Logs(env *service.Env) []service.LogSource {
+	return []service.LogSource{
+		{Name: "Error Log", Path: filepath.Join(env.Paths.MySQLLogs(), "error.log")},
+	}
+}
+
+const defaultMySQLINITmpl = `# Managed by WorkBench
+[mysqld]
+basedir={{.BaseDir}}
+datadir={{.DataDir}}
+port={{.Port}}
+pid-file={{.PIDFile}}
+log-error={{.ErrorLog}}
+character-set-server=utf8mb4
+collation-server=utf8mb4_unicode_ci
+
+[client]
+port={{.Port}}
+`
+
+func (d *Definition) ensureConfig(env *service.Env, inst *service.Installation) error {
+	etcDir := env.Paths.MySQLConfig()
+	logsDir := env.Paths.MySQLLogs()
+	if err := os.MkdirAll(etcDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		return err
+	}
+
+	confPath := common.ResolveExecutable(etcDir, "my.ini", "my.cnf")
+	if confPath == "" {
+		confPath = filepath.Join(etcDir, "my.ini")
+	}
+
+	port := env.Port("tcp", defaultPort)
+	baseDir := filepath.ToSlash(inst.BinDir)
+	dataDir := filepath.ToSlash(inst.DataDir)
+	pidFile := filepath.ToSlash(filepath.Join(inst.DataDir, "mysql.pid"))
+	errLog := filepath.ToSlash(filepath.Join(logsDir, "error.log"))
+
+	raw, err := os.ReadFile(confPath)
+	if os.IsNotExist(err) {
+		rendered, rErr := config.RenderTemplate("mysql-my.ini", defaultMySQLINITmpl, struct {
+			BaseDir  string
+			DataDir  string
+			Port     int
+			PIDFile  string
+			ErrorLog string
+		}{
+			BaseDir:  baseDir,
+			DataDir:  dataDir,
+			Port:     port,
+			PIDFile:  pidFile,
+			ErrorLog: errLog,
+		})
+		if rErr != nil {
+			return rErr
+		}
+		if wErr := config.NewManager().Save(confPath, rendered); wErr != nil {
+			return wErr
+		}
+		inst.ConfigPath = confPath
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	content := string(raw)
+	updated := common.SyncMySQLStyleINI(content, baseDir, dataDir, pidFile, errLog, port)
+	if updated != content {
+		if wErr := config.NewManager().Save(confPath, []byte(updated)); wErr != nil {
+			return wErr
+		}
+	}
+	inst.ConfigPath = confPath
+	return nil
 }

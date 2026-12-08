@@ -1,222 +1,165 @@
 package apache
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/akilama471/WorkBench/internal/config"
 	"github.com/akilama471/WorkBench/internal/filesystem"
 	"github.com/akilama471/WorkBench/internal/logger"
 	"github.com/akilama471/WorkBench/internal/process"
 	"github.com/akilama471/WorkBench/internal/service"
+	"github.com/akilama471/WorkBench/internal/service/common"
 )
 
+const (
+	defaultHTTPPort  = 80
+	defaultHTTPSPort = 443
+	defaultFCGIPort  = 9000
+)
+
+// Service supervises Apache HTTP Server using the shared service.Supervisor.
 type Service struct {
-	paths   *filesystem.Paths
-	process process.Manager
-	log     *logger.Logger
-	status  service.Status
-	pid     int
+	*service.Supervisor
+	env *service.Env
+	def *Definition
 }
 
-func NewService(paths *filesystem.Paths, proc process.Manager, log *logger.Logger) *Service {
+// NewService creates a supervised Apache service.
+func NewService(paths *filesystem.Paths, proc process.Manager, log *logger.Logger, opts ...service.SupervisorOption) *Service {
+	env := &service.Env{
+		Paths:   paths,
+		Process: proc,
+		Log:     log,
+	}
+	def := &Definition{}
 	return &Service{
-		paths:   paths,
-		process: proc,
-		log:     log,
-		status:  service.StatusUnknown,
+		Supervisor: service.NewSupervisor(def, env, opts...),
+		env:        env,
+		def:        def,
 	}
 }
 
-func (s *Service) ID() string   { return "apache" }
-func (s *Service) Name() string { return "Apache" }
-
-func (s *Service) Port() int {
-	return 80 // Default port
-}
-
+// IsInstalled reports whether an Apache binary directory exists.
 func (s *Service) IsInstalled() bool {
-	binDir := s.resolveBinDir()
+	binDir, _ := s.def.resolveBinDir(s.env)
 	info, err := os.Stat(binDir)
 	return err == nil && info.IsDir()
 }
 
-func (s *Service) Start() error {
-	s.log.Info(logger.CategoryService, "starting Apache")
-
-	if !s.IsInstalled() {
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceNotInstalled)
+// SetPorts configures HTTP and HTTPS ports for Apache.
+func (s *Service) SetPorts(httpPort, httpsPort int) {
+	if s.env.Ports == nil {
+		s.env.Ports = make(map[string]int)
 	}
-
-	if s.status == service.StatusRunning {
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceAlreadyRunning)
+	if httpPort > 0 {
+		s.env.Ports["http"] = httpPort
 	}
-
-	s.status = service.StatusStarting
-
-	httpd := s.resolveExecutable()
-	if httpd == "" {
-		s.status = service.StatusError
-		return fmt.Errorf("Apache httpd executable not found")
+	if httpsPort > 0 {
+		s.env.Ports["https"] = httpsPort
 	}
+}
 
-	if err := s.ensureConfig(); err != nil {
-		s.status = service.StatusError
+// ErrorLogPath returns Apache's error log path.
+func (s *Service) ErrorLogPath() string {
+	return filepath.Join(s.env.Paths.ApacheLogs(), "error.log")
+}
+
+// AccessLogPath returns Apache's access log path.
+func (s *Service) AccessLogPath() string {
+	return filepath.Join(s.env.Paths.ApacheLogs(), "access.log")
+}
+
+// ConfigurePHP configures Apache to handle .php requests via PHP FastCGI.
+func (s *Service) ConfigurePHP(phpVersionPath string) error {
+	inst, _ := s.def.Resolve(s.env)
+	if err := s.def.ensureConfig(s.env, inst); err != nil {
 		return fmt.Errorf("failed to prepare Apache config: %w", err)
 	}
 
-	conf := s.resolveConfig()
+	conf := s.def.resolveConfig(s.env)
 	if conf == "" {
-		s.status = service.StatusError
 		return fmt.Errorf("Apache configuration file not found")
 	}
 
-	config := process.StartConfig{
-		Executable: httpd,
-		Args:       []string{"-f", conf},
-		Directory:  s.resolveBinDir(),
+	if err := s.def.enableFastCGI(s.env, conf, s.env.Port("fcgi", defaultFCGIPort)); err != nil {
+		return fmt.Errorf("failed to configure Apache PHP FastCGI: %w", err)
 	}
 
-	proc, err := s.process.Start(config)
-	if err != nil {
-		s.status = service.StatusError
-		return fmt.Errorf("failed to start Apache: %w", err)
+	if s.env.Log != nil {
+		s.env.Log.Info(logger.CategoryService, "Apache PHP FastCGI configured", "php_path", phpVersionPath)
 	}
-
-	s.pid = proc.PID
-	s.status = service.StatusRunning
-	s.log.Info(logger.CategoryService, "Apache started", "pid", s.pid)
 	return nil
 }
 
-func (s *Service) Stop() error {
-	s.log.Info(logger.CategoryService, "stopping Apache")
+// Definition declares Apache's lifecycle for service.Supervisor.
+type Definition struct{}
 
-	if s.pid == 0 {
-		s.pid = s.readPIDFile()
-	}
-
-	if s.pid == 0 || !s.process.IsRunning(s.pid) {
-		s.status = service.StatusStopped
-		return fmt.Errorf("%s: %w", s.ID(), service.ErrServiceNotRunning)
-	}
-
-	s.status = service.StatusStopping
-
-	if err := s.process.Stop(s.pid); err != nil {
-		s.status = service.StatusError
-		return fmt.Errorf("failed to stop Apache: %w", err)
-	}
-
-	s.status = service.StatusStopped
-	s.pid = 0
-	s.log.Info(logger.CategoryService, "Apache stopped")
-	return nil
+func (d *Definition) ID() string   { return "apache" }
+func (d *Definition) Name() string { return "Apache" }
+func (d *Definition) Kind() service.Kind {
+	return service.KindWebServer
 }
 
-func (s *Service) Restart() error {
-	if err := s.Stop(); err != nil && !errors.Is(err, service.ErrServiceNotRunning) {
-		return fmt.Errorf("failed to restart Apache (stop phase): %w", err)
+func (d *Definition) Ports(env *service.Env) []service.PortSpec {
+	ports := []service.PortSpec{
+		{Name: "http", Port: env.Port("http", defaultHTTPPort)},
 	}
-	return s.Start()
+	if p := env.Port("https", 0); p > 0 {
+		ports = append(ports, service.PortSpec{Name: "https", Port: p, SSL: true})
+	}
+	return ports
 }
 
-func (s *Service) Status() service.Status {
-	if s.status == service.StatusRunning && s.pid > 0 {
-		if !s.process.IsRunning(s.pid) {
-			s.status = service.StatusStopped
-			s.pid = 0
-		}
-		return s.status
-	}
+func (d *Definition) Dependencies() []string { return []string{"php-cgi"} }
+func (d *Definition) Conflicts() []string    { return nil }
 
-	if pid := s.readPIDFile(); pid > 0 && s.process.IsRunning(pid) {
-		s.pid = pid
-		s.status = service.StatusRunning
-		return s.status
-	}
-
-	return s.status
+func (d *Definition) resolveBinDir(env *service.Env) (string, string) {
+	return common.ResolveActiveOrLatestBinDir(
+		filepath.Join(env.Paths.Bin(), "apache"),
+		filepath.Join(env.Paths.Active(), "apache"),
+		filepath.Join("bin", "httpd.exe"),
+		filepath.Join("bin", "httpd"),
+		"httpd.exe",
+		"httpd",
+	)
 }
 
-func (s *Service) readPIDFile() int {
-	pidPath := filepath.Join(s.resolveBinDir(), "logs", "httpd.pid")
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
-		return 0
+func (d *Definition) Resolve(env *service.Env) (*service.Installation, error) {
+	binDir, ver := d.resolveBinDir(env)
+	if info, err := os.Stat(binDir); err != nil || !info.IsDir() {
+		return nil, service.ErrServiceNotInstalled
 	}
-	var pid int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err != nil {
-		return 0
+	exe := common.ResolveExecutable(binDir,
+		filepath.Join("bin", "httpd.exe"),
+		"httpd.exe",
+		filepath.Join("bin", "httpd"),
+		"httpd",
+	)
+	if exe == "" {
+		return nil, fmt.Errorf("Apache httpd executable not found in %s", binDir)
 	}
-	return pid
+	return &service.Installation{
+		BinDir:     binDir,
+		Executable: exe,
+		ConfigPath: d.resolveConfig(env),
+		Version:    ver,
+	}, nil
 }
 
-func (s *Service) resolveBinDir() string {
-	apacheBin := filepath.Join(s.paths.Bin(), "apache")
-
-	activeFile := filepath.Join(s.paths.Active(), "apache")
-	if data, err := os.ReadFile(activeFile); err == nil {
-		activeVersion := strings.TrimSpace(string(data))
-		targetDir := filepath.Join(apacheBin, activeVersion)
-		if info, err := os.Stat(targetDir); err == nil && info.IsDir() {
-			return targetDir
-		}
-	}
-
-	dirs, _ := os.ReadDir(s.paths.Bin())
-
-	for _, d := range dirs {
-		if d.IsDir() && (d.Name() == "apache" || d.Name() == "httpd") {
-			subDirs, _ := os.ReadDir(filepath.Join(s.paths.Bin(), d.Name()))
-			for _, sd := range subDirs {
-				if sd.IsDir() {
-					return filepath.Join(s.paths.Bin(), d.Name(), sd.Name())
-				}
-			}
-		}
-	}
-
-	for _, d := range dirs {
-		name := d.Name()
-		if d.IsDir() && (strings.HasPrefix(name, "apache") || strings.HasPrefix(name, "httpd")) && name != "apache" && name != "httpd" {
-			return filepath.Join(s.paths.Bin(), name)
-		}
-	}
-
-	return apacheBin
-}
-
-func (s *Service) resolveExecutable() string {
-	binDir := s.resolveBinDir()
-
-	candidates := []string{
-		filepath.Join(binDir, "httpd.exe"),
-		filepath.Join(binDir, "bin", "httpd.exe"),
-		filepath.Join(binDir, "httpd"),
-		filepath.Join(binDir, "bin", "httpd"),
-	}
-
-	for _, path := range candidates {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-func (s *Service) resolveConfig() string {
-	conf := filepath.Join(s.paths.ApacheConfig(), "httpd.conf")
+func (d *Definition) resolveConfig(env *service.Env) string {
+	conf := filepath.Join(env.Paths.ApacheConfig(), "httpd.conf")
 	if _, err := os.Stat(conf); err == nil {
 		return conf
 	}
 	return ""
 }
 
-func (s *Service) resolveDistributionConfig() string {
-	binDir := s.resolveBinDir()
+func (d *Definition) resolveDistributionConfig(env *service.Env) string {
+	binDir, _ := d.resolveBinDir(env)
 	conf := filepath.Join(binDir, "conf", "httpd.conf")
 	if _, err := os.Stat(conf); err == nil {
 		return conf
@@ -224,175 +167,275 @@ func (s *Service) resolveDistributionConfig() string {
 	return ""
 }
 
-func (s *Service) ensureConfig() error {
-	if s.resolveConfig() != "" {
+func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error {
+	if err := os.MkdirAll(env.Paths.ApacheLogs(), 0o755); err != nil {
+		return err
+	}
+	if err := d.ensureConfig(env, inst); err != nil {
+		return err
+	}
+	if inst != nil && inst.ConfigPath == "" {
+		inst.ConfigPath = d.resolveConfig(env)
+	}
+	return nil
+}
+
+func (d *Definition) Validate(env *service.Env, inst *service.Installation) error {
+	if inst == nil || inst.Executable == "" || inst.ConfigPath == "" {
 		return nil
 	}
-
-	distConf := s.resolveDistributionConfig()
-	if distConf == "" {
-		return fmt.Errorf("no httpd.conf found in distribution or etc/apache")
-	}
-
-	data, err := os.ReadFile(distConf)
+	out, err := env.Process.Run(process.StartConfig{
+		Executable: inst.Executable,
+		Args:       []string{"-t", "-f", inst.ConfigPath},
+		Directory:  inst.BinDir,
+		Timeout:    10 * time.Second,
+	})
 	if err != nil {
-		return fmt.Errorf("failed to read distribution httpd.conf: %w", err)
+		return fmt.Errorf("httpd -t failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
+	return nil
+}
 
-	binDir := s.resolveBinDir()
-	wwwDir := s.paths.Root()
-	etcDir := s.paths.ApacheConfig()
-	logsDir := s.paths.ApacheLogs()
-
-	content := string(data)
-	content = replaceConfigValue(content, "Define SRVROOT", fmt.Sprintf(`Define SRVROOT "%s"`, filepath.ToSlash(binDir)))
-	content = replaceConfigValue(content, "ServerRoot", fmt.Sprintf(`ServerRoot "%s"`, filepath.ToSlash(binDir)))
-	content = replaceConfigValue(content, "DocumentRoot", fmt.Sprintf(`DocumentRoot "%s"`, filepath.ToSlash(filepath.Join(wwwDir, "www"))))
-	content = replaceDocumentRootDirectory(content, fmt.Sprintf(`<Directory "%s">`, filepath.ToSlash(filepath.Join(wwwDir, "www"))))
-	content = replaceConfigLine(content, "ErrorLog", fmt.Sprintf(`ErrorLog "%s"`, filepath.ToSlash(filepath.Join(logsDir, "error.log"))))
-	content = replaceConfigLine(content, "CustomLog", fmt.Sprintf(`CustomLog "%s" common`, filepath.ToSlash(filepath.Join(logsDir, "access.log"))))
-
-	if !strings.Contains(content, "ServerName localhost") {
-		content += "\nServerName localhost\n"
+func (d *Definition) Command(env *service.Env, inst *service.Installation) process.StartConfig {
+	var args []string
+	if inst.ConfigPath != "" {
+		args = []string{"-f", inst.ConfigPath}
 	}
-
-	content = removeConfigLinesContaining(content, "etc/apache2/alias")
-	content = removeConfigLinesContaining(content, "etc/apache2/sites-enabled")
-	content = removeConfigLinesContaining(content, "etc/apache2/httpd-ssl.conf")
-	content = removeConfigLinesContaining(content, "etc/apache2/mod_php.conf")
-
-	if err := os.MkdirAll(etcDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create etc/apache directory: %w", err)
+	return process.StartConfig{
+		Executable: inst.Executable,
+		Args:       args,
+		Directory:  inst.BinDir,
 	}
+}
 
+func (d *Definition) Shutdown(env *service.Env, inst *service.Installation, pid int) error {
+	if inst == nil || inst.Executable == "" {
+		return fmt.Errorf("no installation")
+	}
+	var args []string
+	if inst.ConfigPath != "" {
+		args = []string{"-k", "shutdown", "-f", inst.ConfigPath}
+	} else {
+		args = []string{"-k", "shutdown"}
+	}
+	_, err := env.Process.Run(process.StartConfig{
+		Executable: inst.Executable,
+		Args:       args,
+		Directory:  inst.BinDir,
+		Timeout:    10 * time.Second,
+	})
+	return err
+}
+
+func (d *Definition) Reload(env *service.Env, inst *service.Installation) error {
+	if inst == nil || inst.Executable == "" {
+		return fmt.Errorf("no installation")
+	}
+	var args []string
+	if inst.ConfigPath != "" {
+		args = []string{"-k", "graceful", "-f", inst.ConfigPath}
+	} else {
+		args = []string{"-k", "graceful"}
+	}
+	out, err := env.Process.Run(process.StartConfig{
+		Executable: inst.Executable,
+		Args:       args,
+		Directory:  inst.BinDir,
+		Timeout:    10 * time.Second,
+	})
+	if err != nil {
+		return fmt.Errorf("httpd graceful reload failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (d *Definition) Probe(env *service.Env, inst *service.Installation) service.HealthProbe {
+	return service.TCPProbe{Host: "127.0.0.1", Port: env.Port("http", defaultHTTPPort)}
+}
+
+func (d *Definition) PIDFile(env *service.Env, inst *service.Installation) string {
+	binDir, _ := d.resolveBinDir(env)
+	return filepath.Join(binDir, "logs", "httpd.pid")
+}
+
+func (d *Definition) Logs(env *service.Env) []service.LogSource {
+	return []service.LogSource{
+		{Name: "Error Log", Path: filepath.Join(env.Paths.ApacheLogs(), "error.log")},
+		{Name: "Access Log", Path: filepath.Join(env.Paths.ApacheLogs(), "access.log")},
+	}
+}
+
+func (d *Definition) ensureConfig(env *service.Env, inst *service.Installation) error {
+	etcDir := env.Paths.ApacheConfig()
 	sitesEnabledDir := filepath.Join(etcDir, "sites-enabled")
+	confDDir := filepath.Join(etcDir, "conf.d")
 	if err := os.MkdirAll(sitesEnabledDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create sites-enabled directory: %w", err)
 	}
+	if err := os.MkdirAll(confDDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create conf.d directory: %w", err)
+	}
+
+	binDir, _ := d.resolveBinDir(env)
+	wwwDir := env.Paths.WWW()
+	logsDir := env.Paths.ApacheLogs()
+	httpPort := env.Port("http", defaultHTTPPort)
+
+	targetConf := filepath.Join(etcDir, "httpd.conf")
+	existing := d.resolveConfig(env)
+
+	var content string
+	if existing == "" {
+		distConf := d.resolveDistributionConfig(env)
+		if distConf == "" {
+			return fmt.Errorf("no httpd.conf found in distribution or etc/apache")
+		}
+		data, err := os.ReadFile(distConf)
+		if err != nil {
+			return fmt.Errorf("failed to read distribution httpd.conf: %w", err)
+		}
+		content = string(data)
+		content = removeConfigLinesContaining(content, "etc/apache2/alias")
+		content = removeConfigLinesContaining(content, "etc/apache2/sites-enabled")
+		content = removeConfigLinesContaining(content, "etc/apache2/httpd-ssl.conf")
+		content = removeConfigLinesContaining(content, "etc/apache2/mod_php.conf")
+	} else {
+		data, err := os.ReadFile(existing)
+		if err != nil {
+			return fmt.Errorf("failed to read httpd.conf: %w", err)
+		}
+		content = string(data)
+	}
+
+	updated := syncApacheConfigPaths(content, binDir, wwwDir, logsDir, sitesEnabledDir, confDDir, httpPort)
+	if existing == "" || updated != content {
+		if err := config.NewManager().Save(targetConf, []byte(updated)); err != nil {
+			return fmt.Errorf("failed to write httpd.conf: %w", err)
+		}
+	}
 
 	defaultSitePath := filepath.Join(sitesEnabledDir, "00-default.conf")
-	if _, err := os.Stat(defaultSitePath); os.IsNotExist(err) {
-		defaultSite := fmt.Sprintf(`<VirtualHost *:80>
+	defaultSite := fmt.Sprintf(`<VirtualHost *:%d>
     DocumentRoot "%s"
     ServerName localhost
+    DirectoryIndex index.php index.html
     <Directory "%s">
         Options Indexes FollowSymLinks
         AllowOverride All
         Require all granted
     </Directory>
 </VirtualHost>
-`, filepath.ToSlash(filepath.Join(wwwDir, "www")), filepath.ToSlash(filepath.Join(wwwDir, "www")))
+`, httpPort, filepath.ToSlash(wwwDir), filepath.ToSlash(wwwDir))
+	if curSite, err := os.ReadFile(defaultSitePath); err != nil || string(curSite) != defaultSite {
 		if err := os.WriteFile(defaultSitePath, []byte(defaultSite), 0o644); err != nil {
 			return fmt.Errorf("failed to write 00-default.conf: %w", err)
 		}
 	}
+	return nil
+}
+
+func syncApacheConfigPaths(content, binDir, wwwDir, logsDir, sitesEnabledDir, confDDir string, httpPort int) string {
+	slashBin := filepath.ToSlash(binDir)
+	slashWWW := filepath.ToSlash(wwwDir)
+	slashLogs := filepath.ToSlash(logsDir)
+
+	content = replaceConfigValue(content, "Define SRVROOT", fmt.Sprintf(`Define SRVROOT "%s"`, slashBin))
+	content = replaceConfigValue(content, "ServerRoot", fmt.Sprintf(`ServerRoot "%s"`, slashBin))
+	content = replaceConfigLine(content, "Listen", fmt.Sprintf(`Listen %d`, httpPort))
+	content = replaceConfigValue(content, "DocumentRoot", fmt.Sprintf(`DocumentRoot "%s"`, slashWWW))
+	content = replaceDocumentRootDirectory(content, fmt.Sprintf(`<Directory "%s">`, slashWWW))
+	content = replaceConfigLine(content, "ErrorLog", fmt.Sprintf(`ErrorLog "%s"`, filepath.ToSlash(filepath.Join(logsDir, "error.log"))))
+	content = replaceConfigLine(content, "CustomLog", fmt.Sprintf(`CustomLog "%s" common`, filepath.ToSlash(filepath.Join(logsDir, "access.log"))))
+	_ = slashLogs
+
+	if !strings.Contains(content, "ServerName localhost") {
+		content += "\nServerName localhost\n"
+	}
+
+	// Replace any stale IncludeOptional lines for sites-enabled / conf.d with current paths.
+	content = removeConfigLinesContaining(content, "sites-enabled/*.conf")
+	content = removeConfigLinesContaining(content, "conf.d/*.conf")
 
 	includeSites := fmt.Sprintf(`IncludeOptional "%s/*.conf"`, filepath.ToSlash(sitesEnabledDir))
-	if !strings.Contains(content, includeSites) {
-		content += "\n" + includeSites + "\n"
-	}
-
-	if err := os.WriteFile(filepath.Join(etcDir, "httpd.conf"), []byte(content), 0o644); err != nil {
-		return fmt.Errorf("failed to write httpd.conf: %w", err)
-	}
-
-	s.log.Info(logger.CategoryService, "Apache config bootstrapped from distribution", "target", filepath.Join(etcDir, "httpd.conf"))
-	return nil
+	includeConfD := fmt.Sprintf(`IncludeOptional "%s/*.conf"`, filepath.ToSlash(confDDir))
+	content = strings.TrimRight(content, "\r\n") + "\n\n" + includeSites + "\n" + includeConfD + "\n"
+	return content
 }
 
-func (s *Service) ErrorLogPath() string {
-	return filepath.Join(s.paths.ApacheLogs(), "error.log")
-}
-
-func (s *Service) AccessLogPath() string {
-	return filepath.Join(s.paths.ApacheLogs(), "access.log")
-}
-
-func (s *Service) ConfigurePHP(phpVersionPath string) error {
-	if err := s.ensureConfig(); err != nil {
-		return fmt.Errorf("failed to prepare Apache config: %w", err)
+func (d *Definition) enableFastCGI(env *service.Env, confPath string, fcgiPort int) error {
+	confDDir := filepath.Join(env.Paths.ApacheConfig(), "conf.d")
+	if err := os.MkdirAll(confDDir, 0o755); err != nil {
+		return err
 	}
 
-	conf := s.resolveConfig()
-	if conf == "" {
-		return fmt.Errorf("Apache configuration file not found")
+	// Write conf.d/php-fcgi.conf using template.
+	// Trailing slash after the port is required by Apache mod_proxy_fcgi on
+	// Windows; without it Apache concatenates the drive letter (e.g. "9000e:").
+	// ProxyFCGISetEnvIf ensures SCRIPT_FILENAME is the exact Windows path
+	// (without a leading "/" or "proxy:fcgi://" prefix) so php-cgi finds it.
+	fcgiTmpl := `# Managed by WorkBench (PHP FastCGI)
+<IfModule mod_proxy_fcgi.c>
+    ProxyFCGISetEnvIf "reqenv('SCRIPT_FILENAME') =~ m#^(?:proxy:fcgi://[^/]+)?/?([A-Za-z]:/.*)$#" SCRIPT_FILENAME "$1"
+</IfModule>
+<FilesMatch "\.php$">
+    SetHandler "proxy:fcgi://127.0.0.1:{{.Port}}/"
+</FilesMatch>
+`
+	rendered, err := config.RenderTemplate("apache-php-fcgi", fcgiTmpl, struct{ Port int }{Port: fcgiPort})
+	if err != nil {
+		return err
+	}
+	fcgiConfPath := filepath.Join(confDDir, "php-fcgi.conf")
+	if err := config.NewManager().Replace(fcgiConfPath, rendered); err != nil {
+		return err
 	}
 
-	if err := s.updatePHPModule(conf, phpVersionPath); err != nil {
-		return fmt.Errorf("failed to update PHP module in Apache config: %w", err)
-	}
-
-	s.log.Info(logger.CategoryService, "Apache PHP configured", "php_path", phpVersionPath)
-	return nil
-}
-
-func (s *Service) updatePHPModule(confPath, phpVersionPath string) error {
+	// Ensure proxy_module and proxy_fcgi_module are enabled in httpd.conf and remove legacy mod_php.
 	data, err := os.ReadFile(confPath)
 	if err != nil {
-		return fmt.Errorf("failed to read Apache config: %w", err)
+		return err
 	}
-
 	content := string(data)
-	phpModule := filepath.Join(phpVersionPath, "php8apache2_4.dll")
-	phpIniDir := phpVersionPath
+	content = uncommentModule(content, "proxy_module")
+	content = uncommentModule(content, "proxy_fcgi_module")
+	content = uncommentModule(content, "ssl_module")
+	content = uncommentModule(content, "rewrite_module")
+	content = removeConfigLinesContaining(content, "php_module")
+	content = removeConfigLines(content, "PHPIniDir")
 
-	lines := strings.Split(content, "\n")
-	var result []string
-	foundModule := false
-	foundIniDir := false
+	includeConfD := fmt.Sprintf(`IncludeOptional "%s/*.conf"`, filepath.ToSlash(confDDir))
+	if !strings.Contains(content, includeConfD) {
+		content += "\n" + includeConfD + "\n"
+	}
 
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		if strings.HasPrefix(trimmed, "LoadModule") && strings.Contains(trimmed, "php") {
-			result = append(result, fmt.Sprintf(`LoadModule php_module "%s"`, filepath.ToSlash(phpModule)))
-			foundModule = true
-			continue
+	return config.NewManager().ApplyAndValidate(confPath, []byte(content), func() error {
+		inst, err := d.Resolve(env)
+		if err != nil {
+			return nil
 		}
-
-		if strings.HasPrefix(trimmed, "PHPIniDir") {
-			result = append(result, fmt.Sprintf(`PHPIniDir "%s"`, filepath.ToSlash(phpIniDir)))
-			foundIniDir = true
-			continue
-		}
-
-		result = append(result, line)
-	}
-
-	if !foundModule {
-		result = append(result, fmt.Sprintf(`LoadModule php_module "%s"`, filepath.ToSlash(phpModule)))
-	}
-	if !foundIniDir {
-		result = append(result, fmt.Sprintf(`PHPIniDir "%s"`, filepath.ToSlash(phpIniDir)))
-	}
-
-	if !strings.Contains(content, "application/x-httpd-php") {
-		result = append(result, `AddType application/x-httpd-php .php`)
-	}
-	if !strings.Contains(content, "DirectoryIndex index.php") {
-		result = append(result, `DirectoryIndex index.php index.html`)
-	}
-
-	return os.WriteFile(confPath, []byte(strings.Join(result, "\n")), 0o644)
+		return d.Validate(env, inst)
+	})
 }
 
-func replaceConfigValue(content, directive, newValue string) string {
+func uncommentModule(content, moduleName string) string {
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, directive+" ") || strings.HasPrefix(trimmed, directive+"\t") {
-			lines[i] = newValue
+		if strings.HasPrefix(trimmed, "#") {
+			uncommented := strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
+			if strings.HasPrefix(uncommented, "LoadModule "+moduleName+" ") {
+				lines[i] = uncommented
+			}
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
-func replaceConfigValueDir(content, search, newValue string) string {
+func replaceConfigValue(content, directive, newValue string) string {
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
-		if strings.Contains(line, search) {
+		if strings.HasPrefix(strings.TrimSpace(line), directive) {
 			lines[i] = newValue
-			break
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -404,7 +447,6 @@ func replaceConfigLine(content, directive, newValue string) string {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, directive+" ") || strings.HasPrefix(trimmed, directive+"\t") {
 			lines[i] = newValue
-			break
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -412,46 +454,43 @@ func replaceConfigLine(content, directive, newValue string) string {
 
 func removeConfigLines(content, directive string) string {
 	lines := strings.Split(content, "\n")
-	var result []string
+	var out []string
 	for _, line := range lines {
-		if strings.TrimSpace(line) == directive {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, directive+" ") || strings.HasPrefix(trimmed, directive+"\t") {
 			continue
 		}
-		result = append(result, line)
+		out = append(out, line)
 	}
-	return strings.Join(result, "\n")
+	return strings.Join(out, "\n")
 }
 
 func removeConfigLinesContaining(content, search string) string {
 	lines := strings.Split(content, "\n")
-	var result []string
+	var out []string
 	for _, line := range lines {
 		if strings.Contains(line, search) {
 			continue
 		}
-		result = append(result, line)
+		out = append(out, line)
 	}
-	return strings.Join(result, "\n")
+	return strings.Join(out, "\n")
 }
 
 func replaceDocumentRootDirectory(content, newValue string) string {
 	lines := strings.Split(content, "\n")
-	docRootIdx := -1
+	afterDocRoot := false
 	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "DocumentRoot") {
-			docRootIdx = i
-			break
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "DocumentRoot ") || strings.HasPrefix(trimmed, "DocumentRoot\t") {
+			afterDocRoot = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, "<Directory") &&
+			(afterDocRoot || strings.Contains(trimmed, "htdocs") || strings.Contains(trimmed, "${SRVROOT}")) {
+			lines[i] = newValue
+			afterDocRoot = false
 		}
 	}
-
-	if docRootIdx != -1 {
-		for i := docRootIdx; i < len(lines); i++ {
-			if strings.HasPrefix(strings.TrimSpace(lines[i]), "<Directory") {
-				lines[i] = newValue
-				break
-			}
-		}
-	}
-
 	return strings.Join(lines, "\n")
 }
