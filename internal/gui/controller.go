@@ -37,13 +37,15 @@ type task struct {
 }
 
 type ctrlState struct {
-	services    map[string]serviceInfo
-	php         string
-	phpVersions []string
-	projects    []projectInfo
-	paths       map[string]string
-	autostart   autostartInfo
-	logs        map[string]logDoc
+	services     map[string]serviceInfo
+	runtimes     map[string]runtimeInfo
+	pmaInstalled bool
+	php          string
+	phpVersions  []string
+	projects     []projectInfo
+	paths        map[string]string
+	autostart    autostartInfo
+	logs         map[string]logDoc
 
 	statusLoaded   bool
 	versionsLoaded bool
@@ -83,8 +85,11 @@ func newController(w *app.Window, a *backend.Application) *controller {
 		"application":   filepath.Join(p.Logs(), "workbench.log"),
 		"apache_error":  filepath.Join(p.ApacheLogs(), "error.log"),
 		"apache_access": filepath.Join(p.ApacheLogs(), "access.log"),
+		"nginx_error":   filepath.Join(p.NginxLogs(), "error.log"),
+		"nginx_access":  filepath.Join(p.NginxLogs(), "access.log"),
 		"mariadb":       filepath.Join(p.MariaDBLogs(), "error.log"),
 		"mysql":         filepath.Join(p.MySQLLogs(), "error.log"),
+		"mailpit":       filepath.Join(p.Logs(), "mailpit", "mailpit.out.log"),
 	}
 
 	services := make(map[string]serviceInfo, len(serviceOrder))
@@ -93,6 +98,14 @@ func newController(w *app.Window, a *backend.Application) *controller {
 			ID:     id,
 			Name:   serviceLabel(id),
 			Status: "Unknown",
+		}
+	}
+
+	runtimes := make(map[string]runtimeInfo, len(runtimeOrder))
+	for _, id := range runtimeOrder {
+		runtimes[id] = runtimeInfo{
+			ID:   id,
+			Name: serviceLabel(id),
 		}
 	}
 
@@ -105,6 +118,7 @@ func newController(w *app.Window, a *backend.Application) *controller {
 		stopped: make(chan struct{}),
 		state: &ctrlState{
 			services: services,
+			runtimes: runtimes,
 			paths:    paths,
 			logs:     make(map[string]logDoc),
 		},
@@ -170,22 +184,28 @@ func (c *controller) emit(ev ctrlEvent) {
 
 func (c *controller) snapshot() *snapshot {
 	s := &snapshot{
-		Services:       make(map[string]serviceInfo, len(c.state.services)),
-		PHP:            c.state.php,
-		PHPVersions:    append([]string(nil), c.state.phpVersions...),
-		Projects:       append([]projectInfo(nil), c.state.projects...),
-		Paths:          copyStrings(c.state.paths),
-		AutoStart:      c.state.autostart,
-		Logs:           make(map[string]logDoc, len(c.state.logs)),
-		LogPaths:       copyStrings(c.logPaths),
-		StatusLoaded:   c.state.statusLoaded,
-		VersionsLoaded: c.state.versionsLoaded,
-		ProjectsLoaded: c.state.projectsLoaded,
+		Services:            make(map[string]serviceInfo, len(c.state.services)),
+		Runtimes:            make(map[string]runtimeInfo, len(c.state.runtimes)),
+		PhpMyAdminInstalled: c.state.pmaInstalled,
+		PHP:                 c.state.php,
+		PHPVersions:         append([]string(nil), c.state.phpVersions...),
+		Projects:            append([]projectInfo(nil), c.state.projects...),
+		Paths:               copyStrings(c.state.paths),
+		AutoStart:           c.state.autostart,
+		Logs:                make(map[string]logDoc, len(c.state.logs)),
+		LogPaths:            copyStrings(c.logPaths),
+		StatusLoaded:        c.state.statusLoaded,
+		VersionsLoaded:      c.state.versionsLoaded,
+		ProjectsLoaded:      c.state.projectsLoaded,
 	}
 	s.AutoStart.Services = append([]string(nil), c.state.autostart.Services...)
 	for k, v := range c.state.services {
 		v.Versions = append([]string(nil), v.Versions...)
 		s.Services[k] = v
+	}
+	for k, v := range c.state.runtimes {
+		v.Versions = append([]string(nil), v.Versions...)
+		s.Runtimes[k] = v
 	}
 	for k, v := range c.state.logs {
 		v.Lines = append([]string(nil), v.Lines...)
@@ -235,7 +255,49 @@ func (c *controller) refreshStatuses() {
 	} else {
 		c.state.php = ""
 	}
+	c.refreshRuntimes()
+	c.state.pmaInstalled = c.app.PhpMyAdmin != nil && c.app.PhpMyAdmin.IsInstalled()
 	c.state.statusLoaded = true
+}
+
+func (c *controller) refreshRuntimes() {
+	phpRT := c.state.runtimes["php"]
+	phpRT.ID = "php"
+	phpRT.Name = "PHP"
+	if vers, err := c.app.ListPHPVersions(); err == nil {
+		phpRT.Versions = sortVersions(vers)
+		phpRT.Installed = len(phpRT.Versions) > 0
+	}
+	phpRT.Active = c.state.php
+	c.state.runtimes["php"] = phpRT
+
+	nodeRT := c.state.runtimes["node"]
+	nodeRT.ID = "node"
+	nodeRT.Name = "Node.js"
+	if vers, err := c.app.ListNodeVersions(); err == nil {
+		nodeRT.Versions = sortVersions(vers)
+		nodeRT.Installed = len(nodeRT.Versions) > 0
+	}
+	if active, err := c.app.NodeRuntime.ActiveVersion(); err == nil && active != nil {
+		nodeRT.Active = active.Version
+	} else {
+		nodeRT.Active = ""
+	}
+	c.state.runtimes["node"] = nodeRT
+
+	pyRT := c.state.runtimes["python"]
+	pyRT.ID = "python"
+	pyRT.Name = "Python"
+	if vers, err := c.app.ListPythonVersions(); err == nil {
+		pyRT.Versions = sortVersions(vers)
+		pyRT.Installed = len(pyRT.Versions) > 0
+	}
+	if active, err := c.app.PythonRuntime.ActiveVersion(); err == nil && active != nil {
+		pyRT.Active = active.Version
+	} else {
+		pyRT.Active = ""
+	}
+	c.state.runtimes["python"] = pyRT
 }
 
 func (c *controller) refreshVersions() {
@@ -254,6 +316,7 @@ func (c *controller) refreshVersions() {
 	} else {
 		c.state.phpVersions = nil
 	}
+	c.refreshRuntimes()
 	c.state.versionsLoaded = true
 }
 
@@ -476,4 +539,81 @@ func (c *controller) scheduleAutoStartRefresh() {
 			return nil
 		})
 	}()
+}
+
+func (c *controller) switchRuntimeVersion(id, version string) *outcome {
+	var err error
+	switch id {
+	case "php":
+		err = c.app.SwitchPHPVersion(version)
+	case "node":
+		err = c.app.SwitchNodeVersion(version)
+	case "python":
+		err = c.app.SwitchPythonVersion(version)
+	default:
+		err = fmt.Errorf("unknown runtime %s", id)
+	}
+	c.refreshStatuses()
+	c.refreshVersions()
+	if err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{success: fmt.Sprintf("%s switched to %s.", serviceLabel(id), version)}
+}
+
+func (c *controller) configurePhpMyAdmin() *outcome {
+	if err := c.app.ConfigurePhpMyAdmin(3306, "apache", false); err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{success: "phpMyAdmin configured on phpmyadmin.test."}
+}
+
+func (c *controller) openConfig(id string) *outcome {
+	p := c.app.Paths()
+	var candidates []string
+	switch id {
+	case "apache":
+		candidates = []string{filepath.Join(p.ApacheConfig(), "httpd.conf"), p.ApacheConfig()}
+	case "nginx":
+		candidates = []string{filepath.Join(p.NginxConfig(), "nginx.conf"), p.NginxConfig()}
+	case "mariadb":
+		candidates = []string{filepath.Join(p.MariaDBConfig(), "my.ini"), filepath.Join(p.MariaDBConfig(), "my.cnf"), p.MariaDBConfig()}
+	case "mysql":
+		candidates = []string{filepath.Join(p.MySQLConfig(), "my.ini"), filepath.Join(p.MySQLConfig(), "my.cnf"), p.MySQLConfig()}
+	case "mailpit":
+		candidates = []string{p.MailpitConfig(), p.MailpitLogs()}
+	case "php":
+		candidates = []string{filepath.Join(p.ActivePHP(), "php.ini"), p.PHPConfig(), filepath.Join(p.Bin(), "php")}
+	case "node":
+		candidates = []string{p.ActiveNode(), filepath.Join(p.Bin(), "node")}
+	case "python":
+		candidates = []string{p.ActivePython(), filepath.Join(p.Bin(), "python")}
+	case "phpmyadmin":
+		if dir := c.app.PhpMyAdmin.InstallDir(); dir != "" {
+			candidates = []string{filepath.Join(dir, "config.inc.php"), dir}
+		}
+		candidates = append(candidates, p.PhpMyAdminDir())
+	default:
+		return &outcome{err: fmt.Errorf("no config path for %s", id)}
+	}
+
+	target := ""
+	for _, cand := range candidates {
+		if _, err := os.Stat(cand); err == nil {
+			target = cand
+			break
+		}
+	}
+	if target == "" {
+		// Create the fallback config folder so the user can still open it.
+		target = candidates[len(candidates)-1]
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return &outcome{err: fmt.Errorf("create config dir: %w", err)}
+		}
+	}
+
+	if err := openInSystem(target); err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{info: fmt.Sprintf("Opened %s config.", serviceLabel(id))}
 }

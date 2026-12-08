@@ -12,12 +12,22 @@ const (
 	pageDashboard pageID = iota
 	pageServices
 	pageProjects
-	pageRuntime
+	pageInstall
 	pageLogs
 	pageSettings
 )
 
-var serviceOrder = []string{"apache", "mariadb", "mysql"}
+var serviceOrder = []string{"apache", "nginx", "mariadb", "mysql", "mailpit"}
+
+var runtimeOrder = []string{"php", "node", "python"}
+
+type runtimeInfo struct {
+	ID        string
+	Name      string
+	Installed bool
+	Active    string
+	Versions  []string
+}
 
 type serviceInfo struct {
 	ID        string
@@ -53,14 +63,16 @@ type autostartInfo struct {
 // snapshot is an immutable view of backend state produced by the controller.
 // The UI only ever reads from it; it is never mutated after being sent.
 type snapshot struct {
-	Services    map[string]serviceInfo
-	PHP         string
-	PHPVersions []string
-	Projects    []projectInfo
-	Paths       map[string]string
-	AutoStart   autostartInfo
-	Logs        map[string]logDoc
-	LogPaths    map[string]string
+	Services            map[string]serviceInfo
+	Runtimes            map[string]runtimeInfo
+	PhpMyAdminInstalled bool
+	PHP                 string
+	PHPVersions         []string
+	Projects            []projectInfo
+	Paths               map[string]string
+	AutoStart           autostartInfo
+	Logs                map[string]logDoc
+	LogPaths            map[string]string
 
 	StatusLoaded   bool
 	VersionsLoaded bool
@@ -70,10 +82,21 @@ type snapshot struct {
 func emptySnapshot() *snapshot {
 	return &snapshot{
 		Services: make(map[string]serviceInfo),
+		Runtimes: make(map[string]runtimeInfo),
 		Paths:    make(map[string]string),
 		Logs:     make(map[string]logDoc),
 		LogPaths: make(map[string]string),
 	}
+}
+
+func (s *snapshot) runtime(id string) runtimeInfo {
+	if s == nil {
+		return runtimeInfo{ID: id, Name: serviceLabel(id)}
+	}
+	if r, ok := s.Runtimes[id]; ok {
+		return r
+	}
+	return runtimeInfo{ID: id, Name: serviceLabel(id)}
 }
 
 func (s *snapshot) service(id string) serviceInfo {
@@ -121,12 +144,22 @@ func serviceLabel(id string) string {
 	switch id {
 	case "apache":
 		return "Apache"
+	case "nginx":
+		return "Nginx"
 	case "mariadb":
 		return "MariaDB"
 	case "mysql":
 		return "MySQL"
+	case "mailpit":
+		return "Mailpit"
 	case "php":
 		return "PHP"
+	case "node":
+		return "Node.js"
+	case "python":
+		return "Python"
+	case "phpmyadmin":
+		return "phpMyAdmin"
 	default:
 		return id
 	}

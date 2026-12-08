@@ -67,7 +67,8 @@ func (p *dashboardUI) clicks(gtx layout.Context, ui *UI) {
 			})
 		}
 		if clickFor(p.installBtns, id).Clicked(gtx) {
-			ui.goTo(pageSettings)
+			ui.install.kind = id
+			ui.goTo(pageInstall)
 		}
 	}
 }
@@ -368,10 +369,16 @@ func blockedBy(ui *UI, id string) string {
 
 func serviceAccent(id string) (fg, bg color.NRGBA) {
 	switch id {
-	case "mariadb":
+	case "nginx":
+		return rgb(hexSuccess), softOf(hexSuccess)
+	case "mariadb", "php":
 		return rgb(hexViolet), softOf(hexViolet)
-	case "mysql":
+	case "mysql", "python":
 		return rgb(hexCyan), softOf(hexCyan)
+	case "mailpit", "phpmyadmin":
+		return rgb(hexWarning), softOf(hexWarning)
+	case "node":
+		return rgb(hexSuccess), softOf(hexSuccess)
 	default:
 		return pal.Primary, pal.PrimarySoft
 	}
@@ -379,8 +386,10 @@ func serviceAccent(id string) (fg, bg color.NRGBA) {
 
 func serviceIcon(ui *UI, id string) *widget.Icon {
 	switch id {
-	case "mariadb", "mysql":
+	case "mariadb", "mysql", "phpmyadmin":
 		return ui.icons.storage
+	case "php", "node", "python":
+		return ui.icons.code
 	default:
 		return ui.icons.computer
 	}

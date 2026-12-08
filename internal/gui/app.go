@@ -48,7 +48,7 @@ type UI struct {
 	dashboard dashboardUI
 	services  servicesUI
 	projects  projectsUI
-	runtime   runtimeUI
+	install   installUI
 	logs      logsUI
 	settings  settingsUI
 }
@@ -71,8 +71,8 @@ func NewUI(b *backend.Application) *UI {
 	ui.sidebarItems = []widgets.SidebarItem{
 		{ID: int(pageDashboard), Title: "Dashboard", Icon: ui.icons.dashboard},
 		{ID: int(pageServices), Title: "Services", Icon: ui.icons.services},
-		{ID: int(pageProjects), Title: "Projects", Icon: ui.icons.projects},
-		{ID: int(pageRuntime), Title: "Runtime", Icon: ui.icons.runtime},
+		{ID: int(pageProjects), Title: "Projects", Icon: ui.icons.projects, DividerAfter: true},
+		{ID: int(pageInstall), Title: "Install Packages", Icon: ui.icons.add},
 		{ID: int(pageLogs), Title: "Logs", Icon: ui.icons.logs},
 		{ID: int(pageSettings), Title: "Settings", Icon: ui.icons.settings},
 	}
@@ -229,13 +229,13 @@ func (ui *UI) handleDialog(res dialogResult) {
 			return c.addProject(path)
 		})
 	case "zip":
-		ui.settings.browsing = false
+		ui.install.browsing = false
 		if res.err != nil {
 			ui.showToast(toastError, res.err.Error())
 			return
 		}
 		if res.path != "" {
-			ui.settings.zipPath.SetText(res.path)
+			ui.install.zipPath.SetText(res.path)
 		}
 	}
 }
@@ -277,15 +277,8 @@ func (ui *UI) onEnter(p pageID) {
 			}
 			return nil
 		})
-	case pageRuntime:
-		ui.request("refresh:versions", func(c *controller) *outcome {
-			c.refreshVersions()
-			return nil
-		})
-		ui.request("refresh:status", func(c *controller) *outcome {
-			c.refreshStatuses()
-			return nil
-		})
+	case pageInstall:
+		// Static form; no async reload needed.
 	case pageLogs:
 		ui.logs.reload(ui)
 	case pageSettings:
@@ -301,8 +294,8 @@ func (ui *UI) handleClicks(gtx layout.Context) {
 		ui.services.clicks(gtx, ui)
 	case pageProjects:
 		ui.projects.clicks(gtx, ui)
-	case pageRuntime:
-		ui.runtime.clicks(gtx, ui)
+	case pageInstall:
+		ui.install.clicks(gtx, ui)
 	case pageLogs:
 		ui.logs.clicks(gtx, ui)
 	case pageSettings:
@@ -345,8 +338,8 @@ func (ui *UI) pageContent(gtx layout.Context) layout.Dimensions {
 		return ui.services.layout(gtx, ui)
 	case pageProjects:
 		return ui.projects.layout(gtx, ui)
-	case pageRuntime:
-		return ui.runtime.layout(gtx, ui)
+	case pageInstall:
+		return ui.install.layout(gtx, ui)
 	case pageLogs:
 		return ui.logs.layout(gtx, ui)
 	case pageSettings:

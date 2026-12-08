@@ -41,9 +41,10 @@ type SidebarStyle struct {
 
 // SidebarItem represents a single navigation entry in a Sidebar.
 type SidebarItem struct {
-	ID    int
-	Title string
-	Icon  *widget.Icon
+	ID           int
+	Title        string
+	Icon         *widget.Icon
+	DividerAfter bool
 }
 
 // SidebarFooter holds optional status lines rendered at the bottom of a Sidebar.
@@ -101,9 +102,20 @@ func (sb *Sidebar) Layout(gtx layout.Context, s SidebarStyle, items []SidebarIte
 					}))
 				}
 				for _, it := range items {
+					it := it
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return sb.layoutItem(gtx, s, sb.click(it.ID), it, it.ID == activeID)
 					}))
+					if it.DividerAfter {
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: 8, Bottom: 10, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								h := gtx.Dp(1)
+								w := gtx.Constraints.Max.X
+								fillRect(gtx, image.Rect(0, 0, w, h), s.Colors.Border)
+								return layout.Dimensions{Size: image.Pt(w, h)}
+							})
+						}))
+					}
 				}
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{Size: gtx.Constraints.Min}

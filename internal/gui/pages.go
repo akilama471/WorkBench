@@ -6,7 +6,7 @@ func (ui *UI) initPages() {
 	ui.dashboard.init(ui)
 	ui.services.init(ui)
 	ui.projects.init(ui)
-	ui.runtime.init(ui)
+	ui.install.init(ui)
 	ui.logs.init(ui)
 	ui.settings.init(ui)
 }
