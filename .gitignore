@@ -26,3 +26,8 @@ go.work.sum
 .env
 scratch/apache_test/
 docs/
+/.agents
+/agent
+/.claude
+/.agents/skills
+/.agents
