@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/akilama471/WorkBench/internal/filesystem"
 	"github.com/akilama471/WorkBench/internal/logger"
@@ -102,10 +103,24 @@ func (m *Manager) Extract(src, dest string) error {
 }
 
 func (m *Manager) Install(manifest *Manifest) error {
+	if manifest == nil {
+		return fmt.Errorf("manifest is required")
+	}
+
+	finalDir, err := m.installTarget(manifest.Install.Directory)
+	if err != nil {
+		return fmt.Errorf("invalid install directory for package %s: %w", manifest.ID, err)
+	}
+
 	downloadPath, err := m.Download(manifest)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err := os.Remove(downloadPath); err != nil && !os.IsNotExist(err) {
+			m.log.Warn(logger.CategoryPackage, "failed to clean up download", "path", downloadPath)
+		}
+	}()
 
 	if manifest.Download.SHA256 != "" {
 		valid, err := m.VerifyChecksum(downloadPath, manifest.Download.SHA256)
@@ -117,28 +132,39 @@ func (m *Manager) Install(manifest *Manifest) error {
 		}
 	}
 
-	extractDir := m.paths.CacheExtract()
-	if err := os.MkdirAll(extractDir, 0o755); err != nil {
-		return fmt.Errorf("failed to create extract directory: %w", err)
-	}
-
-	if err := m.Extract(downloadPath, extractDir); err != nil {
-		return fmt.Errorf("failed to extract package %s: %w", manifest.ID, err)
-	}
-
-	finalDir := filepath.Join(m.paths.Bin(), manifest.Install.Directory)
-	if err := os.MkdirAll(filepath.Dir(finalDir), 0o755); err != nil {
-		return fmt.Errorf("failed to create final directory: %w", err)
-	}
-
-	if err := os.Rename(extractDir, finalDir); err != nil {
-		return fmt.Errorf("failed to move package to final directory: %w", err)
-	}
-
-	if err := os.Remove(downloadPath); err != nil {
-		m.log.Warn(logger.CategoryPackage, "failed to clean up download", "path", downloadPath)
+	// Share the same safe installation path as InstallLocalZip: a unique
+	// temporary extraction directory followed by an atomic move into place.
+	// Never extract into (or rename) the shared cache/extract directory.
+	if err := m.installArchive(downloadPath, finalDir); err != nil {
+		return fmt.Errorf("failed to install package %s: %w", manifest.ID, err)
 	}
 
 	m.log.Info(logger.CategoryPackage, "package installed", "id", manifest.ID, "version", manifest.Version)
 	return nil
+}
+
+// installTarget resolves a manifest install directory to an absolute path under
+// bin/, rejecting empty, absolute or escaping paths so a package can never be
+// installed outside the managed bin directory.
+func (m *Manager) installTarget(installDir string) (string, error) {
+	installDir = strings.TrimSpace(installDir)
+	if installDir == "" {
+		return "", fmt.Errorf("install directory is required")
+	}
+	if filepath.IsAbs(installDir) {
+		return "", fmt.Errorf("install directory must be relative: %s", installDir)
+	}
+
+	binRoot := filepath.Clean(m.paths.Bin())
+	targetDir := filepath.Clean(filepath.Join(binRoot, installDir))
+
+	rel, err := filepath.Rel(binRoot, targetDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve install directory %s: %w", installDir, err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("install directory escapes bin root: %s", installDir)
+	}
+
+	return targetDir, nil
 }
