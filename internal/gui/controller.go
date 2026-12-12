@@ -565,7 +565,7 @@ func (c *controller) configurePhpMyAdmin() *outcome {
 	if err := c.app.ConfigurePhpMyAdmin(3306, "apache", false); err != nil {
 		return &outcome{err: err}
 	}
-	return &outcome{success: "phpMyAdmin configured on phpmyadmin.test."}
+	return &outcome{success: "phpMyAdmin configured: phpmyadmin.test and localhost/phpmyadmin."}
 }
 
 func (c *controller) openConfig(id string) *outcome {

@@ -529,7 +529,7 @@ func handlePhpMyAdminCommand(application *app.Application, args []string) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("phpMyAdmin configured on phpmyadmin.test")
+	fmt.Println("phpMyAdmin configured: http://phpmyadmin.test and http://localhost/phpmyadmin")
 }
 
 func handlePortsCommand(application *app.Application, args []string) {

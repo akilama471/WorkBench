@@ -614,7 +614,40 @@ func (a *Application) SwitchPythonVersion(version string) error {
 	return a.PythonRuntime.Use(version)
 }
 
-// ConfigurePhpMyAdmin generates phpMyAdmin config and registers phpmyadmin.test.
+// ConfigurePhpMyAdmin generates phpMyAdmin config, registers phpmyadmin.test,
+// and writes a localhost/phpmyadmin alias for the selected web server.
 func (a *Application) ConfigurePhpMyAdmin(dbPort int, webServer string, sslEnabled bool) error {
-	return a.PhpMyAdmin.Configure(dbPort, webServer, sslEnabled)
+	if err := a.PhpMyAdmin.Configure(dbPort, webServer, sslEnabled); err != nil {
+		return err
+	}
+
+	// Apply the new vhost/alias to the selected web server.
+	switch strings.ToLower(strings.TrimSpace(webServer)) {
+	case "nginx":
+		if a.isServiceRunning("nginx") {
+			if svc, err := a.ServiceManager.GetService("nginx"); err == nil {
+				if r, ok := svc.(interface{ Reload() error }); ok {
+					if err := r.Reload(); err != nil {
+						a.log.Warn(logger.CategoryService, "nginx reload after phpMyAdmin configure failed", "error", err)
+					}
+				}
+			}
+		}
+	default:
+		if a.isServiceRunning("apache") {
+			if svc, err := a.ServiceManager.GetService("apache"); err == nil {
+				if r, ok := svc.(interface{ Reload() error }); ok {
+					if err := r.Reload(); err != nil {
+						a.log.Warn(logger.CategoryService, "apache reload after phpMyAdmin configure failed", "error", err)
+					}
+				}
+			}
+		}
+	}
+
+	// Ensure the local domain resolves. Hosts file needs admin/root on Windows.
+	if err := a.SyncHosts(); err != nil {
+		return fmt.Errorf("phpMyAdmin configured, but hosts file was not updated (run as Administrator/root to enable phpmyadmin.test): %w", err)
+	}
+	return nil
 }

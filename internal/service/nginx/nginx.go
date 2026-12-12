@@ -134,6 +134,8 @@ http {
         root         "{{.WWWDir}}";
         index        index.php index.html index.htm;
 
+        include "{{.ConfDGlob}}";
+
         location / {
             try_files $uri $uri/ /index.php?$query_string;
         }
@@ -153,8 +155,9 @@ http {
 func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error {
 	etcDir := env.Paths.NginxConfig()
 	sitesDir := filepath.Join(etcDir, "sites")
+	confDDir := filepath.Join(etcDir, "conf.d")
 	logsDir := env.Paths.NginxLogs()
-	for _, dir := range []string{etcDir, sitesDir, logsDir, filepath.Join(inst.BinDir, "temp"), filepath.Join(inst.BinDir, "logs")} {
+	for _, dir := range []string{etcDir, sitesDir, confDDir, logsDir, filepath.Join(inst.BinDir, "temp"), filepath.Join(inst.BinDir, "logs")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
@@ -173,7 +176,7 @@ func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error
 	fcgiParams := filepath.Join(inst.BinDir, "conf", "fastcgi_params")
 	if _, err := os.Stat(fcgiParams); err != nil {
 		fcgiParams = filepath.Join(etcDir, "fastcgi_params")
-		_ = os.WriteFile(fcgiParams, []byte("fastcgi_param QUERY_STRING $query_string;\nfastcgi_param REQUEST_METHOD $request_method;\nfastcgi_param CONTENT_TYPE $content_type;\nfastcgi_param CONTENT_LENGTH $content_length;\n"), 0o644)
+		_ = os.WriteFile(fcgiParams, []byte("fastcgi_param QUERY_STRING $query_string;\nfastcgi_param REQUEST_METHOD $request_method;\nfastcgi_param CONTENT_TYPE $content_type;\nfastcgi_param CONTENT_LENGTH $content_length;\nfastcgi_param SCRIPT_NAME $fastcgi_script_name;\nfastcgi_param REQUEST_URI $request_uri;\nfastcgi_param DOCUMENT_URI $document_uri;\nfastcgi_param DOCUMENT_ROOT $document_root;\nfastcgi_param SERVER_PROTOCOL $server_protocol;\nfastcgi_param GATEWAY_INTERFACE CGI/1.1;\nfastcgi_param SERVER_SOFTWARE nginx;\nfastcgi_param REMOTE_ADDR $remote_addr;\nfastcgi_param REMOTE_PORT $remote_port;\nfastcgi_param SERVER_ADDR $server_addr;\nfastcgi_param SERVER_PORT $server_port;\nfastcgi_param SERVER_NAME $server_name;\n"), 0o644)
 	}
 
 	rendered, err := config.RenderTemplate("nginx.conf", nginxMainTemplate, struct {
@@ -186,6 +189,7 @@ func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error
 		FCGIPort      int
 		WWWDir        string
 		SitesGlob     string
+		ConfDGlob     string
 	}{
 		PIDFile:       filepath.ToSlash(filepath.Join(logsDir, "nginx.pid")),
 		ErrorLog:      filepath.ToSlash(filepath.Join(logsDir, "error.log")),
@@ -196,6 +200,7 @@ func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error
 		FCGIPort:      env.Port("fcgi", defaultFCGIPort),
 		WWWDir:        filepath.ToSlash(env.Paths.WWW()),
 		SitesGlob:     filepath.ToSlash(filepath.Join(sitesDir, "*.conf")),
+		ConfDGlob:     filepath.ToSlash(filepath.Join(confDDir, "*.conf")),
 	})
 	if err != nil {
 		return err

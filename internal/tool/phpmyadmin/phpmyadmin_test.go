@@ -35,4 +35,16 @@ func TestConfigureGeneratesConfigIncPHP(t *testing.T) {
 	if !strings.Contains(string(cfg), "'3307'") || !strings.Contains(string(cfg), "blowfish_secret") {
 		t.Errorf("unexpected config.inc.php:\n%s", string(cfg))
 	}
+
+	alias, err := os.ReadFile(filepath.Join(paths.ApacheConfig(), "conf.d", "phpmyadmin-alias.conf"))
+	if err != nil {
+		t.Fatalf("expected apache alias config: %v", err)
+	}
+	content := string(alias)
+	if !strings.Contains(content, "Alias \"/phpmyadmin\"") {
+		t.Errorf("alias missing Alias directive:\n%s", content)
+	}
+	if !strings.Contains(content, filepath.ToSlash(pmaDir)) {
+		t.Errorf("alias missing install dir:\n%s", content)
+	}
 }
