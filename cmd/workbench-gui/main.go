@@ -7,9 +7,19 @@ import (
 
 	"github.com/akilama471/WorkBench/internal/app"
 	"github.com/akilama471/WorkBench/internal/gui"
+	"github.com/akilama471/WorkBench/internal/platform"
 )
 
 func main() {
+	elevated, err := platform.EnsureElevated()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error requesting administrator privileges: %v\n", err)
+		os.Exit(1)
+	}
+	if !elevated {
+		os.Exit(0)
+	}
+
 	rootDir := resolveRootDir()
 
 	application, err := app.New(rootDir)
