@@ -170,6 +170,22 @@ func (p *settingsUI) editorCard(gtx layout.Context, ui *UI) layout.Dimensions {
 }
 
 func (p *settingsUI) autostartCard(gtx layout.Context, ui *UI) layout.Dimensions {
+	if !autoStartSupported() {
+		return ui.card(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return ui.txt(17, fontSemiBold, pal.Text, "Windows auto-start").Layout(gtx)
+				}),
+				layout.Rigid(vSpacer(4)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := ui.txt(12, fontNormal, pal.TextMuted, "Registering WorkBench as a background service is available on Windows only.")
+					l.MaxLines = 2
+					return l.Layout(gtx)
+				}),
+			)
+		})
+	}
+
 	auto := ui.snap.AutoStart
 	busy := ui.busy["settings:autostart"]
 	status := "Disabled"
