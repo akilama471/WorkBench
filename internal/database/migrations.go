@@ -171,5 +171,49 @@ func getMigrations() []Migration {
 				return err
 			},
 		},
+		{
+			Version:     7,
+			Description: "add extra_directives and project_id index to sites",
+			Up: func(tx *sql.Tx) error {
+				cols, err := tableColumns(tx, "sites")
+				if err != nil {
+					return err
+				}
+				if !cols["extra_directives"] {
+					if _, err := tx.Exec(`ALTER TABLE sites ADD COLUMN extra_directives TEXT`); err != nil {
+						return err
+					}
+				}
+				if !cols["updated_at"] {
+					if _, err := tx.Exec(`ALTER TABLE sites ADD COLUMN updated_at DATETIME`); err != nil {
+						return err
+					}
+				}
+				_, err = tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sites_project ON sites(project_id) WHERE project_id IS NOT NULL AND project_id > 0`)
+				return err
+			},
+		},
 	}
+}
+
+func tableColumns(tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := tx.Query(fmt.Sprintf("PRAGMA table_info(%s)", table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull int
+		var dflt sql.NullString
+		var pk int
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }

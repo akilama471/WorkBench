@@ -6,13 +6,6 @@ import (
 	"path/filepath"
 )
 
-type Project struct {
-	ID   int
-	Name string
-	Path string
-	Type string
-}
-
 type Detector struct{}
 
 func NewDetector() *Detector {
