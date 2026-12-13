@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/akilama471/WorkBench/internal/config"
 	"github.com/akilama471/WorkBench/internal/core"
@@ -53,6 +54,11 @@ type Application struct {
 	SSLManager     *ssl.Manager
 	SiteManager    *site.Manager
 	PhpMyAdmin     *phpmyadmin.Tool
+
+	phpPoolMu         sync.Mutex
+	versionedPHP      map[string]*phpcgi.Service
+	versionedPHPPorts map[string]int
+	hostsFilePath     string
 }
 
 func New(rootDir string) (*Application, error) {
@@ -98,26 +104,29 @@ func New(rootDir string) (*Application, error) {
 	packageManager := pkg.NewManager(paths, log)
 
 	app := &Application{
-		log:            log,
-		paths:          paths,
-		events:         eventBus,
-		process:        processMgr,
-		config:         configMgr,
-		ServiceManager: serviceManager,
-		Orchestrator:   orchestrator,
-		RuntimeManager: runtimeManager,
-		NodeRuntime:    nodeRT,
-		PythonRuntime:  pythonRT,
-		Environment:    envManager,
-		ProjectManager: projectManager,
-		PackageManager: packageManager,
-		ConfigManager:  configMgr,
-		ConfigWriter:   configWriter,
-		ConfigLoader:   configLoader,
-		SSLManager:     sslMgr,
-		SiteManager:    siteMgr,
-		PhpMyAdmin:     pmaTool,
+		log:               log,
+		paths:             paths,
+		events:            eventBus,
+		process:           processMgr,
+		config:            configMgr,
+		ServiceManager:    serviceManager,
+		Orchestrator:      orchestrator,
+		RuntimeManager:    runtimeManager,
+		NodeRuntime:       nodeRT,
+		PythonRuntime:     pythonRT,
+		Environment:       envManager,
+		ProjectManager:    projectManager,
+		PackageManager:    packageManager,
+		ConfigManager:     configMgr,
+		ConfigWriter:      configWriter,
+		ConfigLoader:      configLoader,
+		SSLManager:        sslMgr,
+		SiteManager:       siteMgr,
+		PhpMyAdmin:        pmaTool,
+		versionedPHP:      make(map[string]*phpcgi.Service),
+		versionedPHPPorts: make(map[string]int),
 	}
+	app.configureSiteManager()
 
 	return app, nil
 }
@@ -146,6 +155,7 @@ func (a *Application) OpenDatabase() error {
 
 	a.db = db
 	a.SiteManager = site.NewManager(a.paths, db, a.SSLManager)
+	a.configureSiteManager()
 	a.PhpMyAdmin = phpmyadmin.NewTool(a.paths, a.SiteManager)
 	a.log.Info(logger.CategoryDatabase, "database opened", "path", dbPath)
 	return nil
@@ -177,6 +187,7 @@ func (a *Application) Startup() error {
 }
 
 func (a *Application) Close() error {
+	a.stopVersionedPHPPools()
 	if a.db != nil {
 		return a.db.Close()
 	}
@@ -199,6 +210,7 @@ func (a *Application) StartService(id string) error {
 				}
 			}
 		}
+		a.ensureProjectPHPPools()
 	}
 
 	err := a.Orchestrator.Start(id)
@@ -435,91 +447,6 @@ func (a *Application) Events() *events.Bus {
 	return a.events
 }
 
-func (a *Application) ScanProjects() ([]*project.Project, error) {
-	wwwPath := a.paths.WWW()
-	scanned, err := a.ProjectManager.ScanDirectory(wwwPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan projects directory: %w", err)
-	}
-
-	if a.db != nil {
-		for _, p := range scanned {
-			if err := a.db.SaveProject(p.Name, p.Path, p.Type); err != nil {
-				a.log.Warn(logger.CategoryDatabase, "failed to save project to DB", "path", p.Path, "error", err)
-			}
-		}
-	}
-
-	return a.ListProjects()
-}
-
-func (a *Application) ListProjects() ([]*project.Project, error) {
-	if a.db != nil {
-		records, err := a.db.GetAllProjects()
-		if err == nil {
-			for _, rec := range records {
-				// Reconcile with filesystem reality (ADR-013)
-				if _, err := os.Stat(rec.Path); os.IsNotExist(err) {
-					_ = a.db.DeleteProjectByPath(rec.Path)
-					a.ProjectManager.Remove(rec.Path)
-					continue
-				}
-
-				if _, exists := a.ProjectManager.Get(rec.Path); !exists {
-					_, _ = a.ProjectManager.Add(rec.Path)
-				}
-			}
-		}
-	}
-
-	return a.ProjectManager.List(), nil
-}
-
-func (a *Application) AddProject(path string) (*project.Project, error) {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("invalid path %s: %w", path, err)
-	}
-
-	info, err := os.Stat(absPath)
-	if err != nil {
-		return nil, fmt.Errorf("project path does not exist %s: %w", absPath, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("project path is not a directory %s", absPath)
-	}
-
-	p, err := a.ProjectManager.Add(absPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if a.db != nil {
-		if err := a.db.SaveProject(p.Name, p.Path, p.Type); err != nil {
-			a.log.Warn(logger.CategoryDatabase, "failed to persist project to DB", "path", p.Path, "error", err)
-		}
-	}
-
-	return p, nil
-}
-
-func (a *Application) RemoveProject(path string) error {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		absPath = path
-	}
-
-	a.ProjectManager.Remove(absPath)
-
-	if a.db != nil {
-		if err := a.db.DeleteProjectByPath(absPath); err != nil {
-			return fmt.Errorf("failed to delete project from DB: %w", err)
-		}
-	}
-
-	return nil
-}
-
 // AddSite registers a virtual host and renders its Apache/Nginx config.
 func (a *Application) AddSite(s *site.Site) error {
 	if a.SiteManager == nil {
@@ -556,7 +483,14 @@ func (a *Application) SyncHosts() error {
 		list = append(list, s.Domain)
 		list = append(list, s.Aliases...)
 	}
-	return site.SyncHosts(site.SystemHostsPath(), list)
+	return site.SyncHosts(a.hostsPath(), list)
+}
+
+func (a *Application) hostsPath() string {
+	if a.hostsFilePath != "" {
+		return a.hostsFilePath
+	}
+	return site.SystemHostsPath()
 }
 
 // TrustSSLCA installs the WorkBench local Root CA into the OS trust store.
@@ -622,28 +556,7 @@ func (a *Application) ConfigurePhpMyAdmin(dbPort int, webServer string, sslEnabl
 	}
 
 	// Apply the new vhost/alias to the selected web server.
-	switch strings.ToLower(strings.TrimSpace(webServer)) {
-	case "nginx":
-		if a.isServiceRunning("nginx") {
-			if svc, err := a.ServiceManager.GetService("nginx"); err == nil {
-				if r, ok := svc.(interface{ Reload() error }); ok {
-					if err := r.Reload(); err != nil {
-						a.log.Warn(logger.CategoryService, "nginx reload after phpMyAdmin configure failed", "error", err)
-					}
-				}
-			}
-		}
-	default:
-		if a.isServiceRunning("apache") {
-			if svc, err := a.ServiceManager.GetService("apache"); err == nil {
-				if r, ok := svc.(interface{ Reload() error }); ok {
-					if err := r.Reload(); err != nil {
-						a.log.Warn(logger.CategoryService, "apache reload after phpMyAdmin configure failed", "error", err)
-					}
-				}
-			}
-		}
-	}
+	a.reloadWebServer(webServer)
 
 	// Ensure the local domain resolves. Hosts file needs admin/root on Windows.
 	if err := a.SyncHosts(); err != nil {
