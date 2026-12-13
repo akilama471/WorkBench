@@ -40,9 +40,18 @@ type serviceInfo struct {
 }
 
 type projectInfo struct {
-	Name string
-	Path string
-	Type string
+	Name            string
+	Path            string
+	Type            string
+	DomainEnabled   bool
+	Domain          string
+	WebServer       string
+	PHPVersion      string
+	DocumentRoot    string
+	RunningDirs     []string
+	SSL             bool
+	Aliases         []string
+	ExtraDirectives string
 }
 
 type logDoc struct {
@@ -71,6 +80,8 @@ type snapshot struct {
 	Projects            []projectInfo
 	Paths               map[string]string
 	AutoStart           autostartInfo
+	EditorCommand       string
+	DetectedEditors     []string
 	Logs                map[string]logDoc
 	LogPaths            map[string]string
 
