@@ -16,7 +16,7 @@ func TestManifestValidate(t *testing.T) {
 		Architecture: "x64",
 		Download: ManifestDownload{
 			URL:    "https://example.com/php.zip",
-			SHA256: "abc123",
+			SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		},
 	}
 
@@ -58,7 +58,7 @@ func TestLoadManifest(t *testing.T) {
 		"architecture": "x64",
 		"download": {
 			"url": "https://example.com/php.zip",
-			"sha256": "abc123"
+			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		},
 		"archive": "zip",
 		"install": {
