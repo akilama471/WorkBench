@@ -78,6 +78,8 @@ func Run() {
 		handlePortsCommand(application, cmdArgs)
 	case "install", "-install":
 		handleInstallCommand(application, cmdArgs)
+	case "packages", "package":
+		handlePackagesCommand(application, cmdArgs)
 	case "service":
 		handleWindowsServiceCommand(application, cmdArgs)
 	case "version", "--version":
@@ -128,7 +130,9 @@ func printUsage() {
 	fmt.Println("  workbench project domain <path> ...  Configure per-project *.test domain and vhost")
 	fmt.Println("  workbench project open <path>        Open project folder, editor, .htaccess, or vhost")
 	fmt.Println("  workbench project browse <path>      Open project *.test URL in browser")
+	fmt.Println("  workbench install <service> <version> Install a package from the bundled catalog")
 	fmt.Println("  workbench install <service> <zip>    Extract and install runtime package from zip")
+	fmt.Println("  workbench packages list [service]    List packages available in the catalog")
 	fmt.Println("  workbench -install <service> <zip>   Extract and install runtime package from zip")
 	fmt.Println("  workbench version                    Show version information")
 	fmt.Println()
@@ -431,22 +435,89 @@ func handleProjectDomainCommand(application *app.Application, args []string) {
 
 func handleInstallCommand(application *app.Application, args []string) {
 	if len(args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: workbench install <apache|mariadb|mysql|php> <path_to_zip>\n")
-		fmt.Fprintf(os.Stderr, "   or: workbench -install <apache|mariadb|mysql|php> <path_to_zip>\n")
+		fmt.Fprintf(os.Stderr, "Usage: workbench install <service> <version>\n")
+		fmt.Fprintf(os.Stderr, "   or: workbench install <service> <path_to_zip>\n")
+		fmt.Fprintf(os.Stderr, "   or: workbench -install <service> <path_to_zip>\n")
 		os.Exit(1)
 	}
 
 	serviceType := args[0]
-	zipPath := args[1]
+	source := args[1]
 
-	fmt.Printf("Extracting and installing %s from %s...\n", capitalise(serviceType), zipPath)
-	version, err := application.InstallPackage(serviceType, zipPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	if looksLikeZipPath(source) {
+		fmt.Printf("Extracting and installing %s from %s...\n", capitalise(serviceType), source)
+		version, err := application.InstallPackage(serviceType, source)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s version %s installed successfully to bin/%s/%s.\n", capitalise(serviceType), version, strings.ToLower(serviceType), version)
+		return
 	}
 
-	fmt.Printf("%s version %s installed successfully to bin/%s/%s.\n", capitalise(serviceType), version, strings.ToLower(serviceType), version)
+	fmt.Printf("Downloading %s %s from the package catalog...\n", capitalise(serviceType), source)
+	version, err := application.InstallCatalogPackage(serviceType, source)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Run 'workbench packages list' to see available versions.\n")
+		os.Exit(1)
+	}
+	fmt.Printf("%s version %s installed successfully.\n", capitalise(serviceType), version)
+}
+
+// looksLikeZipPath reports whether the argument is a local archive rather than
+// a catalog version. Versions never contain path separators or a .zip suffix.
+func looksLikeZipPath(arg string) bool {
+	if strings.HasSuffix(strings.ToLower(arg), ".zip") {
+		return true
+	}
+	if strings.ContainsAny(arg, `/\`) {
+		return true
+	}
+	info, err := os.Stat(arg)
+	return err == nil && !info.IsDir()
+}
+
+func handlePackagesCommand(application *app.Application, args []string) {
+	action := "list"
+	filter := ""
+	if len(args) > 0 {
+		action = args[0]
+	}
+	if len(args) > 1 {
+		filter = args[1]
+	}
+
+	switch action {
+	case "list":
+		packages := application.CatalogPackages()
+		if len(packages) == 0 {
+			fmt.Println("No catalog packages are available for this platform.")
+			return
+		}
+
+		printed := 0
+		fmt.Printf("%-12s %-10s %-16s %-10s %s\n", "PACKAGE", "VERSION", "PLATFORM/ARCH", "TYPE", "STATUS")
+		for _, p := range packages {
+			if filter != "" && !strings.EqualFold(p.ID, filter) {
+				continue
+			}
+			status := "available"
+			if p.Installed {
+				status = "installed"
+			}
+			fmt.Printf("%-12s %-10s %-16s %-10s %s\n", p.ID, p.Version, p.Platform+"/"+p.Arch, p.Type, status)
+			printed++
+		}
+		if printed == 0 {
+			fmt.Printf("No catalog packages matched %q.\n", filter)
+		}
+	case "refresh":
+		fmt.Println("The package catalog is bundled with this WorkBench build; there is nothing to refresh.")
+	default:
+		fmt.Fprintf(os.Stderr, "Usage: workbench packages list [service]\n")
+		os.Exit(1)
+	}
 }
 
 func capitalise(s string) string {
