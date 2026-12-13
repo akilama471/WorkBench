@@ -1,0 +1,87 @@
+# GoReleaser configuration for the primary Windows target.
+#
+# The GUI (Gio + sqweek/dialog) needs CGO on Linux and macOS, so each platform
+# is built natively by its own configuration file:
+#
+#   .goreleaser.yaml         Windows
+#   .goreleaser.linux.yaml   Linux
+#   .goreleaser.darwin.yaml  macOS
+#
+# .github/workflows/release.yml builds each target on its native runner,
+# generates a combined SHA-256 checksum file, and publishes the release. Run a
+# single-platform release locally with:
+#
+#   goreleaser release --skip=publish --config .goreleaser.yaml
+version: 2
+
+project_name: WorkBench
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: workbench
+    main: ./cmd/workbench-gui
+    binary: workbench
+    goos:
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/akilama471/WorkBench/internal/version.Version={{ .Version }}
+      - -X github.com/akilama471/WorkBench/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/akilama471/WorkBench/internal/version.Date={{ .Date }}
+      - -X github.com/akilama471/WorkBench/internal/version.BuildType=release
+
+  - id: workbench-cli
+    main: ./cmd/workbench-cli
+    binary: workbench-cli
+    goos:
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/akilama471/WorkBench/internal/version.Version={{ .Version }}
+      - -X github.com/akilama471/WorkBench/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/akilama471/WorkBench/internal/version.Date={{ .Date }}
+      - -X github.com/akilama471/WorkBench/internal/version.BuildType=release
+
+archives:
+  - id: workbench
+    formats:
+      - zip
+    ids:
+      - workbench
+      - workbench-cli
+    name_template: "WorkBench_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+      - "^style:"

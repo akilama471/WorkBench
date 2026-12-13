@@ -1,0 +1,76 @@
+# GoReleaser configuration for macOS. Built natively on macos-latest by
+# .github/workflows/release.yml because the GUI needs CGO with the Cocoa
+# framework.
+version: 2
+
+project_name: WorkBench
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: workbench
+    main: ./cmd/workbench-gui
+    binary: workbench
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=1
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/akilama471/WorkBench/internal/version.Version={{ .Version }}
+      - -X github.com/akilama471/WorkBench/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/akilama471/WorkBench/internal/version.Date={{ .Date }}
+      - -X github.com/akilama471/WorkBench/internal/version.BuildType=release
+
+  - id: workbench-cli
+    main: ./cmd/workbench-cli
+    binary: workbench-cli
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=1
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/akilama471/WorkBench/internal/version.Version={{ .Version }}
+      - -X github.com/akilama471/WorkBench/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/akilama471/WorkBench/internal/version.Date={{ .Date }}
+      - -X github.com/akilama471/WorkBench/internal/version.BuildType=release
+
+archives:
+  - id: workbench
+    formats:
+      - zip
+    ids:
+      - workbench
+      - workbench-cli
+    name_template: "WorkBench_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+      - "^style:"
