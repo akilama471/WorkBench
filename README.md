@@ -27,8 +27,8 @@ WorkBench/
 ├── build/             # Output executables (workbench.exe, workbench-cli.exe)
 ├── cache/             # Download & ZIP extraction cache
 ├── cmd/               # Binary entry points
-│   ├── workbench/     # Main executable
-│   └── workbench-cli/ # CLI executable alias
+│   ├── workbench-gui/ # Native desktop GUI executable
+│   └── workbench-cli/ # CLI executable
 ├── data/              # Persistent service data (MariaDB data files)
 ├── docs/              # Specifications, ADR decisions, CLI docs, & architecture
 ├── etc/               # Config files (etc/apache/httpd.conf, etc/php/php.ini)
@@ -52,16 +52,39 @@ WorkBench/
 ## Building from Source
 
 ### Prerequisites
-- **Go 1.22+** installed on your system.
+- **Go 1.26+** installed on your system.
+- On Linux, CGO plus the GUI development headers: `libgl1-mesa-dev`,
+  `libegl1-mesa-dev`, `libx11-dev`, `libxkbcommon-dev`,
+  `libxkbcommon-x11-dev`, `libwayland-dev`, `libgtk-3-dev` and `pkg-config`.
 
 ### Build Executables
 
-```bash
-# Build main binary
-go build -o build/workbench.exe ./cmd/workbench
+The cross-platform build helper works identically on Windows, macOS and Linux:
 
-# Build CLI binary alias
-go build -o build/workbench-cli.exe ./cmd/workbench-cli
+```bash
+# Build build/workbench(.exe) and build/workbench-cli(.exe) with version metadata
+go run ./scripts build
+
+# Build a specific version
+go run ./scripts build -version 0.3.0-beta.1
+
+# Run tests, vet and formatting
+go run ./scripts test
+go run ./scripts vet
+go run ./scripts fmt
+```
+
+A thin `Makefile` wraps the same commands (`make build`, `make test`, ...).
+
+### Version Information
+
+Every binary embeds its version, commit, build date and build type through
+`internal/version`:
+
+```bash
+workbench version
+workbench --version
+go run ./scripts version
 ```
 
 ### Run Tests
@@ -70,11 +93,32 @@ go build -o build/workbench-cli.exe ./cmd/workbench-cli
 go test ./...
 ```
 
+### Releases
+
+Releases are built by GoReleaser on a native runner for each platform so the
+CGO-based GUI links against the correct system libraries:
+
+| Config                    | Platform          |
+| ------------------------- | ----------------- |
+| `.goreleaser.yaml`        | Windows (amd64/arm64) |
+| `.goreleaser.linux.yaml`  | Linux (amd64)     |
+| `.goreleaser.darwin.yaml` | macOS (amd64/arm64) |
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds ZIP
+archives per platform, writes a combined `checksums.txt` (SHA-256) and creates a
+draft GitHub Release. See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+To build the archives for the current platform locally:
+
+```bash
+goreleaser release --clean --skip=publish --config .goreleaser.yaml
+```
+
 ---
 
 ## CLI Command Reference & Usage
 
-WorkBench provides a fast and intuitive command-line interface. Both `workbench` and `workbench-cli` accept the exact same commands:
+WorkBench provides a fast and intuitive command-line interface. `workbench-cli` exposes the full command set; the GUI binary also answers `workbench version` / `workbench --version` so build metadata is always available.
 
 ### 1. Environment Status
 
