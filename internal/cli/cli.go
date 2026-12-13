@@ -8,11 +8,27 @@ import (
 
 	"github.com/akilama471/WorkBench/internal/app"
 	"github.com/akilama471/WorkBench/internal/site"
+	"github.com/akilama471/WorkBench/internal/version"
 	"github.com/akilama471/WorkBench/internal/winsvc"
 )
 
 // Run executes the WorkBench command line interface.
 func Run() {
+	args := os.Args[1:]
+
+	// Handle informational commands before touching the filesystem or database.
+	// A version/help query should work even if the environment is not initialized.
+	if len(args) == 1 {
+		switch args[0] {
+		case "version", "--version":
+			fmt.Print(version.Full())
+			return
+		case "help", "--help", "-h":
+			printUsage()
+			return
+		}
+	}
+
 	rootDir := resolveRootDir()
 
 	application, err := app.New(rootDir)
@@ -27,7 +43,6 @@ func Run() {
 		os.Exit(1)
 	}
 
-	args := os.Args[1:]
 	if len(args) == 0 {
 		printUsage()
 		os.Exit(0)
@@ -65,6 +80,10 @@ func Run() {
 		handleInstallCommand(application, cmdArgs)
 	case "service":
 		handleWindowsServiceCommand(application, cmdArgs)
+	case "version", "--version":
+		fmt.Print(version.Full())
+	case "help", "--help", "-h":
+		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", cmd)
 		printUsage()
@@ -111,6 +130,7 @@ func printUsage() {
 	fmt.Println("  workbench project browse <path>      Open project *.test URL in browser")
 	fmt.Println("  workbench install <service> <zip>    Extract and install runtime package from zip")
 	fmt.Println("  workbench -install <service> <zip>   Extract and install runtime package from zip")
+	fmt.Println("  workbench version                    Show version information")
 	fmt.Println()
 	fmt.Println("Services: apache, mariadb, mysql, php")
 }
