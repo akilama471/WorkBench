@@ -37,6 +37,22 @@ func NewService(paths *filesystem.Paths, proc process.Manager, log *logger.Logge
 	}
 }
 
+// NewVersionedService creates a PHP FastCGI service pinned to a specific PHP version and port.
+func NewVersionedService(paths *filesystem.Paths, proc process.Manager, log *logger.Logger, version string, port int, opts ...service.SupervisorOption) *Service {
+	env := &service.Env{
+		Paths:   paths,
+		Process: proc,
+		Log:     log,
+		Ports:   map[string]int{"fcgi": port},
+	}
+	def := &Definition{Version: version}
+	return &Service{
+		Supervisor: service.NewSupervisor(def, env, opts...),
+		env:        env,
+		def:        def,
+	}
+}
+
 // SetPort configures the FastCGI bind port.
 func (s *Service) SetPort(port int) {
 	if s.env.Ports == nil {
@@ -46,10 +62,22 @@ func (s *Service) SetPort(port int) {
 }
 
 // Definition declares PHP FastCGI's lifecycle for service.Supervisor.
-type Definition struct{}
+type Definition struct {
+	Version string
+}
 
-func (d *Definition) ID() string   { return "php-cgi" }
-func (d *Definition) Name() string { return "PHP FastCGI" }
+func (d *Definition) ID() string {
+	if d.Version != "" {
+		return "php-cgi-" + d.Version
+	}
+	return "php-cgi"
+}
+func (d *Definition) Name() string {
+	if d.Version != "" {
+		return "PHP FastCGI (" + d.Version + ")"
+	}
+	return "PHP FastCGI"
+}
 func (d *Definition) Kind() service.Kind {
 	return service.KindRuntimePool
 }
@@ -62,24 +90,29 @@ func (d *Definition) Dependencies() []string { return nil }
 func (d *Definition) Conflicts() []string    { return nil }
 
 func (d *Definition) Resolve(env *service.Env) (*service.Installation, error) {
-	active := env.Paths.ActivePHP()
 	var binDir, ver string
-	if info, err := os.Stat(active); err == nil && info.IsDir() {
-		if target, err := filepath.EvalSymlinks(active); err == nil {
-			binDir = target
-		} else {
-			binDir = active
-		}
-		ver = filepath.Base(binDir)
-	} else if data, err := os.ReadFile(active + ".txt"); err == nil {
-		cand := string(data)
-		if info, err := os.Stat(cand); err == nil && info.IsDir() {
-			binDir = cand
+	if d.Version != "" {
+		binDir = filepath.Join(env.Paths.Bin(), "php", d.Version)
+		ver = d.Version
+	} else {
+		active := env.Paths.ActivePHP()
+		if info, err := os.Stat(active); err == nil && info.IsDir() {
+			if target, err := filepath.EvalSymlinks(active); err == nil {
+				binDir = target
+			} else {
+				binDir = active
+			}
 			ver = filepath.Base(binDir)
+		} else if data, err := os.ReadFile(active + ".txt"); err == nil {
+			cand := string(data)
+			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				binDir = cand
+				ver = filepath.Base(binDir)
+			}
 		}
-	}
-	if binDir == "" {
-		binDir, ver = common.ResolveBinDir(filepath.Join(env.Paths.Bin(), "php"), "php-cgi.exe", "php-cgi", "php.exe", "php")
+		if binDir == "" {
+			binDir, ver = common.ResolveBinDir(filepath.Join(env.Paths.Bin(), "php"), "php-cgi.exe", "php-cgi", "php.exe", "php")
+		}
 	}
 	if info, err := os.Stat(binDir); err != nil || !info.IsDir() {
 		return nil, service.ErrServiceNotInstalled

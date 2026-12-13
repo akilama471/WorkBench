@@ -163,6 +163,13 @@ func (d *Definition) Prepare(env *service.Env, inst *service.Installation) error
 		}
 	}
 
+	etcFastCGI := filepath.Join(etcDir, "fastcgi_params")
+	if _, err := os.Stat(etcFastCGI); os.IsNotExist(err) {
+		if err := os.WriteFile(etcFastCGI, []byte("fastcgi_param QUERY_STRING $query_string;\nfastcgi_param REQUEST_METHOD $request_method;\nfastcgi_param CONTENT_TYPE $content_type;\nfastcgi_param CONTENT_LENGTH $content_length;\nfastcgi_param SCRIPT_NAME $fastcgi_script_name;\nfastcgi_param REQUEST_URI $request_uri;\nfastcgi_param DOCUMENT_URI $document_uri;\nfastcgi_param DOCUMENT_ROOT $document_root;\nfastcgi_param SERVER_PROTOCOL $server_protocol;\nfastcgi_param GATEWAY_INTERFACE CGI/1.1;\nfastcgi_param SERVER_SOFTWARE nginx;\nfastcgi_param REMOTE_ADDR $remote_addr;\nfastcgi_param REMOTE_PORT $remote_port;\nfastcgi_param SERVER_ADDR $server_addr;\nfastcgi_param SERVER_PORT $server_port;\nfastcgi_param SERVER_NAME $server_name;\n"), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", etcFastCGI, err)
+		}
+	}
+
 	confPath := filepath.Join(etcDir, "nginx.conf")
 	if _, err := os.Stat(confPath); err == nil {
 		return nil
