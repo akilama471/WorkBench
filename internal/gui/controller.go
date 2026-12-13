@@ -203,6 +203,8 @@ func (c *controller) snapshot() *snapshot {
 		StatusLoaded:        c.state.statusLoaded,
 		VersionsLoaded:      c.state.versionsLoaded,
 		ProjectsLoaded:      c.state.projectsLoaded,
+		Catalog:             buildCatalog(c.app),
+		CatalogLoaded:       true,
 	}
 	s.AutoStart.Services = append([]string(nil), c.state.autostart.Services...)
 	for k, v := range c.state.services {
@@ -540,6 +542,34 @@ func (c *controller) installPackage(kind, zipPath string) *outcome {
 		return &outcome{err: err}
 	}
 	return &outcome{success: fmt.Sprintf("Installed %s %s.", serviceLabel(kind), version)}
+}
+
+func (c *controller) installCatalogPackage(kind, version string) *outcome {
+	installed, err := c.app.InstallCatalogPackage(kind, version)
+	c.refreshStatuses()
+	c.refreshVersions()
+	if err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{success: fmt.Sprintf("Installed %s %s from the package catalog.", serviceLabel(kind), installed)}
+}
+
+func buildCatalog(a *backend.Application) []catalogInfo {
+	packages := a.CatalogPackages()
+	catalog := make([]catalogInfo, 0, len(packages))
+	for _, p := range packages {
+		catalog = append(catalog, catalogInfo{
+			ID:        p.ID,
+			Name:      p.Name,
+			Version:   p.Version,
+			Type:      p.Type,
+			Platform:  p.Platform,
+			Arch:      p.Arch,
+			Size:      p.Size,
+			Installed: p.Installed,
+		})
+	}
+	return catalog
 }
 
 func (c *controller) applyAutoStart(enabled bool, delaySec int, services []string) *outcome {

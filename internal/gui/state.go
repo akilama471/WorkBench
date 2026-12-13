@@ -69,6 +69,17 @@ type autostartInfo struct {
 	Err      string
 }
 
+type catalogInfo struct {
+	ID        string
+	Name      string
+	Version   string
+	Type      string
+	Platform  string
+	Arch      string
+	Size      int64
+	Installed bool
+}
+
 // snapshot is an immutable view of backend state produced by the controller.
 // The UI only ever reads from it; it is never mutated after being sent.
 type snapshot struct {
@@ -84,10 +95,12 @@ type snapshot struct {
 	DetectedEditors     []string
 	Logs                map[string]logDoc
 	LogPaths            map[string]string
+	Catalog             []catalogInfo
 
 	StatusLoaded   bool
 	VersionsLoaded bool
 	ProjectsLoaded bool
+	CatalogLoaded  bool
 }
 
 func emptySnapshot() *snapshot {
@@ -149,6 +162,20 @@ func (s *snapshot) log(id string) logDoc {
 		return logDoc{}
 	}
 	return s.Logs[id]
+}
+
+// catalogFor returns the catalog entries for a package/service ID.
+func (s *snapshot) catalogFor(id string) []catalogInfo {
+	if s == nil {
+		return nil
+	}
+	out := make([]catalogInfo, 0, 4)
+	for _, item := range s.Catalog {
+		if item.ID == id {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func serviceLabel(id string) string {
