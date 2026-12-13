@@ -17,13 +17,8 @@ var versionRegex = regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?)\b`)
 // InstallLocalZip extracts a local ZIP archive for a supported service/runtime/tool
 // and installs it to application-root/bin/<service>/<version>/ (or apps/phpmyadmin/<version>/).
 func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
-	svc := strings.ToLower(strings.TrimSpace(serviceType))
-	if svc == "httpd" {
-		svc = "apache"
-	}
-	switch svc {
-	case "apache", "nginx", "mariadb", "mysql", "mailpit", "php", "node", "python", "phpmyadmin":
-	default:
+	svc := canonicalServiceID(serviceType)
+	if !supportedPackageIDs[svc] {
 		return "", fmt.Errorf("unsupported service type '%s': expected apache, nginx, mariadb, mysql, mailpit, php, node, python, or phpmyadmin", serviceType)
 	}
 
@@ -46,37 +41,67 @@ func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
 		}
 	}
 
+	return m.installPackageArchive(zipAbs, svc, "")
+}
+
+// installPackageArchive is the single validated installation path shared by
+// local ZIP installs and catalog installs. version may be empty, in which case
+// it is detected from the archive. The target directory is always derived from
+// the service ID and version.
+func (m *Manager) installPackageArchive(archivePath, serviceType, version string) (string, error) {
+	svc := canonicalServiceID(serviceType)
+	if !supportedPackageIDs[svc] {
+		return "", fmt.Errorf("unsupported service type %q", serviceType)
+	}
+
 	tempExtractDir, err := m.newExtractDir(svc)
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(tempExtractDir)
 
-	m.log.Info(logger.CategoryPackage, "extracting zip archive", "service", svc, "zip", zipAbs)
-	if err := filesystem.ExtractZip(zipAbs, tempExtractDir); err != nil {
+	m.logInfo("extracting zip archive", "service", svc, "zip", archivePath)
+	if err := filesystem.ExtractZip(archivePath, tempExtractDir); err != nil {
 		return "", fmt.Errorf("failed to extract zip archive: %w", err)
 	}
 
 	sourceDir := unwrapSingleRootFolder(tempExtractDir)
 
+	if version == "" {
+		version = detectServiceVersion(svc, archivePath, sourceDir)
+	}
+	if version == "" {
+		return "", fmt.Errorf("failed to determine version for package %s", svc)
+	}
+
 	if err := validateExtractedService(svc, sourceDir); err != nil {
 		return "", fmt.Errorf("validation failed for extracted zip: %w", err)
 	}
 
-	version := detectServiceVersion(svc, zipAbs, sourceDir)
 	targetDir := m.targetDirFor(svc, version)
+	if targetDir == "" {
+		return "", fmt.Errorf("no install target for package %s", svc)
+	}
 
-	m.log.Info(logger.CategoryPackage, "installing package to bin directory", "service", svc, "version", version, "target", targetDir)
+	m.logInfo("installing package to bin directory", "service", svc, "version", version, "target", targetDir)
 	if err := moveDirAtomic(sourceDir, targetDir); err != nil {
 		return "", fmt.Errorf("failed to move extracted files to target directory %s: %w", targetDir, err)
 	}
 
 	if err := m.postInstallSetup(svc, targetDir); err != nil {
-		m.log.Warn(logger.CategoryPackage, "post-installation setup warning", "service", svc, "error", err)
+		m.logWarn("post-installation setup warning", "service", svc, "error", err)
 	}
 
-	m.log.Info(logger.CategoryPackage, "package installed successfully", "service", svc, "version", version)
+	m.logInfo("package installed successfully", "service", svc, "version", version)
 	return version, nil
+}
+
+func canonicalServiceID(serviceType string) string {
+	svc := strings.ToLower(strings.TrimSpace(serviceType))
+	if svc == "httpd" {
+		svc = "apache"
+	}
+	return svc
 }
 
 // newExtractDir creates a fresh, uniquely named extraction directory under the
