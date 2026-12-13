@@ -9,6 +9,7 @@
 - **Pure Go Engine**: 100% native Go core with **zero CGO dependency** — compiles natively on Windows, macOS, and Linux without requiring GCC or external C compilers.
 - **Service Management**: Easily start, stop, restart, and inspect local web services (Apache HTTP Server, MariaDB).
 - **PHP Version Switching**: Install and switch seamlessly between multiple PHP versions (`8.1`, `8.2`, `8.3`, etc.). Apache automatically updates its module bindings when switching PHP versions.
+- **Bundled Package Catalog**: Install verified Apache, MariaDB, PHP, Node.js, Python, Mailpit, and phpMyAdmin builds with checksum validation — no manual downloads needed.
 - **ZIP Package Installer**: Extract and register Apache, MariaDB, and PHP runtimes directly from local ZIP archives (`bin/<service>/<version>/`).
 - **Engine-First Architecture**: Completely decoupled headless core engine with a native CLI interface (`workbench` / `workbench-cli`) and a planned Qt desktop GUI layer.
 
@@ -131,7 +132,22 @@ workbench php use 8.3.30
 
 ---
 
-### 4. ZIP Package & Runtime Installation
+### 4. Package Installation (Catalog & ZIP)
+
+WorkBench ships with a bundled package catalog (name, version, platform, download URL, SHA-256). Catalog installs are verified before extraction, so no manual download is required:
+
+```bash
+# List packages available for this platform
+workbench packages list
+workbench packages list php
+
+# Install a specific catalog version
+workbench install php 8.3.37
+workbench install apache 2.4.72
+workbench install mariadb 11.7.2
+```
+
+The beta catalog is compiled into the binary and works offline once the package download itself is reachable. On platforms without catalog entries, use the ZIP flow below.
 
 Install new versions of Apache, MariaDB, or PHP directly from ZIP archives:
 
@@ -148,12 +164,14 @@ workbench install php C:\Downloads\php-8.3.30-Win32-vs16-x64.zip
 
 *(You can also use the `-install` flag format: `workbench -install php <path_to_zip>`)*
 
-#### What Happens During ZIP Installation:
-1. **Extraction**: Archives are safely extracted into `cache/extract/`.
-2. **Directory Unwrapping**: Top-level single subfolders (e.g. `Apache24/`, `mariadb-11.7.2-winx64/`) are automatically unwrapped.
-3. **Version Auto-Detection**: Version strings (e.g. `2.4.63`, `11.7.2`, `8.3.30`) are extracted from the file/folder name.
-4. **File Placement**: Runtime files are moved directly into `bin/<service>/<version>/`.
-5. **Initial Setup**: Auto-generates default configuration files (`php.ini`, log folders, data directories).
+#### What Happens During Installation:
+1. **Download & Verify** (catalog only): The archive is downloaded to `cache/downloads/` and its SHA-256 must match the catalog entry.
+2. **Extraction**: Archives are safely extracted into a unique temporary folder under `cache/extract/`.
+3. **Directory Unwrapping**: Top-level single subfolders (e.g. `Apache24/`, `mariadb-11.7.2-winx64/`) are automatically unwrapped.
+4. **Validation**: Required executables (e.g. `httpd.exe`, `php.exe`, `mariadbd.exe`) are checked before anything is installed.
+5. **Version Detection**: For ZIP installs, the version is extracted from the file/folder name; catalog installs use the manifest version.
+6. **File Placement**: Runtime files are moved directly into `bin/<service>/<version>/`.
+7. **Initial Setup**: Auto-generates default configuration files (`php.ini`, log folders, data directories).
 
 ---
 
