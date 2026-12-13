@@ -432,7 +432,19 @@ func (a *Application) InstallPackage(serviceType, zipPath string) (string, error
 		return "", err
 	}
 
-	if strings.ToLower(serviceType) == "php" {
+	a.finishPackageInstall(serviceType, version)
+	return version, nil
+}
+
+// finishPackageInstall performs actions that follow any successful package
+// install, regardless of whether it came from a local ZIP or the catalog.
+func (a *Application) finishPackageInstall(serviceType, version string) {
+	svc := strings.ToLower(strings.TrimSpace(serviceType))
+	if svc == "httpd" {
+		svc = "apache"
+	}
+
+	if svc == "php" {
 		current, _ := a.CurrentPHPVersion()
 		if current == "" || current == "none" {
 			a.log.Info(logger.CategoryRuntime, "auto-setting newly installed PHP as active", "version", version)
@@ -440,7 +452,15 @@ func (a *Application) InstallPackage(serviceType, zipPath string) (string, error
 		}
 	}
 
-	return version, nil
+	if a.events != nil {
+		a.events.Publish(events.Event{
+			Type: events.PackageInstalled,
+			Payload: map[string]string{
+				"id":      svc,
+				"version": version,
+			},
+		})
+	}
 }
 
 func (a *Application) Events() *events.Bus {
