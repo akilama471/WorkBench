@@ -17,13 +17,8 @@ var versionRegex = regexp.MustCompile(`\b(\d+\.\d+(?:\.\d+)?)\b`)
 // InstallLocalZip extracts a local ZIP archive for a supported service/runtime/tool
 // and installs it to application-root/bin/<service>/<version>/ (or apps/phpmyadmin/<version>/).
 func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
-	svc := strings.ToLower(strings.TrimSpace(serviceType))
-	if svc == "httpd" {
-		svc = "apache"
-	}
-	switch svc {
-	case "apache", "nginx", "mariadb", "mysql", "mailpit", "php", "node", "python", "phpmyadmin":
-	default:
+	svc := canonicalServiceID(serviceType)
+	if !supportedPackageIDs[svc] {
 		return "", fmt.Errorf("unsupported service type '%s': expected apache, nginx, mariadb, mysql, mailpit, php, node, python, or phpmyadmin", serviceType)
 	}
 
@@ -46,42 +41,147 @@ func (m *Manager) InstallLocalZip(serviceType, zipPath string) (string, error) {
 		}
 	}
 
-	tempExtractDir := filepath.Join(m.paths.CacheExtract(), fmt.Sprintf("%s-install-%d", svc, time.Now().UnixNano()))
+	return m.installPackageArchive(zipAbs, svc, "")
+}
+
+// installPackageArchive is the single validated installation path shared by
+// local ZIP installs and catalog installs. version may be empty, in which case
+// it is detected from the archive. The target directory is always derived from
+// the service ID and version.
+func (m *Manager) installPackageArchive(archivePath, serviceType, version string) (string, error) {
+	svc := canonicalServiceID(serviceType)
+	if !supportedPackageIDs[svc] {
+		return "", fmt.Errorf("unsupported service type %q", serviceType)
+	}
+
+	tempExtractDir, err := m.newExtractDir(svc)
+	if err != nil {
+		return "", err
+	}
 	defer os.RemoveAll(tempExtractDir)
 
-	m.log.Info(logger.CategoryPackage, "extracting zip archive", "service", svc, "zip", zipAbs)
-	if err := filesystem.ExtractZip(zipAbs, tempExtractDir); err != nil {
+	m.logInfo("extracting zip archive", "service", svc, "zip", archivePath)
+	if err := filesystem.ExtractZip(archivePath, tempExtractDir); err != nil {
 		return "", fmt.Errorf("failed to extract zip archive: %w", err)
 	}
 
 	sourceDir := unwrapSingleRootFolder(tempExtractDir)
 
+	if version == "" {
+		version = detectServiceVersion(svc, archivePath, sourceDir)
+	}
+	if version == "" {
+		return "", fmt.Errorf("failed to determine version for package %s", svc)
+	}
+
 	if err := validateExtractedService(svc, sourceDir); err != nil {
 		return "", fmt.Errorf("validation failed for extracted zip: %w", err)
 	}
 
-	version := detectServiceVersion(svc, zipAbs, sourceDir)
 	targetDir := m.targetDirFor(svc, version)
-
-	if err := os.MkdirAll(filepath.Dir(targetDir), 0o755); err != nil {
-		return "", fmt.Errorf("failed to create target bin directory: %w", err)
+	if targetDir == "" {
+		return "", fmt.Errorf("no install target for package %s", svc)
 	}
 
-	if _, err := os.Stat(targetDir); err == nil {
-		return "", fmt.Errorf("validation failed: version %s is already installed", version)
-	}
-
-	m.log.Info(logger.CategoryPackage, "installing package to bin directory", "service", svc, "version", version, "target", targetDir)
-	if err := filesystem.MoveOrCopyDir(sourceDir, targetDir); err != nil {
+	m.logInfo("installing package to bin directory", "service", svc, "version", version, "target", targetDir)
+	if err := moveDirAtomic(sourceDir, targetDir); err != nil {
 		return "", fmt.Errorf("failed to move extracted files to target directory %s: %w", targetDir, err)
 	}
 
 	if err := m.postInstallSetup(svc, targetDir); err != nil {
-		m.log.Warn(logger.CategoryPackage, "post-installation setup warning", "service", svc, "error", err)
+		m.logWarn("post-installation setup warning", "service", svc, "error", err)
 	}
 
-	m.log.Info(logger.CategoryPackage, "package installed successfully", "service", svc, "version", version)
+	m.logInfo("package installed successfully", "service", svc, "version", version)
 	return version, nil
+}
+
+func canonicalServiceID(serviceType string) string {
+	svc := strings.ToLower(strings.TrimSpace(serviceType))
+	if svc == "httpd" {
+		svc = "apache"
+	}
+	return svc
+}
+
+// newExtractDir creates a fresh, uniquely named extraction directory under the
+// shared cache/extract root. Callers always extract into this directory and
+// remove it afterwards; the shared root itself is never moved or renamed.
+func (m *Manager) newExtractDir(prefix string) (string, error) {
+	extractRoot := m.paths.CacheExtract()
+	if err := os.MkdirAll(extractRoot, 0o755); err != nil {
+		return "", fmt.Errorf("failed to create extract cache directory: %w", err)
+	}
+
+	dir, err := os.MkdirTemp(extractRoot, prefix+"-install-*")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temporary extraction directory: %w", err)
+	}
+	return dir, nil
+}
+
+// installArchive extracts a local ZIP archive into a unique temporary
+// directory and atomically moves the contents into targetDir. It is the common
+// installation path for manifest-based and local-zip installs.
+func (m *Manager) installArchive(archivePath, targetDir string) error {
+	tempExtractDir, err := m.newExtractDir("package")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempExtractDir)
+
+	m.log.Info(logger.CategoryPackage, "extracting package", "src", archivePath, "dest", tempExtractDir)
+	if err := filesystem.ExtractZip(archivePath, tempExtractDir); err != nil {
+		return fmt.Errorf("failed to extract archive: %w", err)
+	}
+
+	sourceDir := unwrapSingleRootFolder(tempExtractDir)
+	return moveDirAtomic(sourceDir, targetDir)
+}
+
+// moveDirAtomic moves src to dest without exposing a partially written target.
+// The contents are first staged in a sibling directory on the destination
+// volume, then committed with a single os.Rename. An existing dest is never
+// overwritten, protecting previously installed user data.
+func moveDirAtomic(src, dest string) error {
+	if _, err := os.Stat(dest); err == nil {
+		return fmt.Errorf("target directory already exists: %s", dest)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to inspect target directory %s: %w", dest, err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return fmt.Errorf("failed to create target parent directory: %w", err)
+	}
+
+	stagingDir := fmt.Sprintf("%s.installing-%d", dest, time.Now().UnixNano())
+	committed := false
+	defer func() {
+		// Best-effort cleanup of a staging directory that was never committed.
+		// A cleanup failure must not mask the original installation error.
+		if !committed {
+			_ = os.RemoveAll(stagingDir)
+		}
+	}()
+
+	if err := filesystem.MoveOrCopyDir(src, stagingDir); err != nil {
+		return fmt.Errorf("failed to stage extracted files: %w", err)
+	}
+
+	// Re-check immediately before committing to avoid clobbering a directory
+	// created concurrently.
+	if _, err := os.Stat(dest); err == nil {
+		return fmt.Errorf("target directory already exists: %s", dest)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to inspect target directory %s: %w", dest, err)
+	}
+
+	if err := os.Rename(stagingDir, dest); err != nil {
+		return fmt.Errorf("failed to move staged files into place: %w", err)
+	}
+	committed = true
+
+	return nil
 }
 
 func unwrapSingleRootFolder(dir string) string {

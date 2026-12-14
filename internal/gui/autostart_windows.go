@@ -1,3 +1,5 @@
+//go:build windows
+
 package gui
 
 import (
@@ -87,4 +89,8 @@ func DisableAutoStart() error {
 
 func IsAutoStartEnabled() bool {
 	return winsvc.IsServiceInstalled()
+}
+
+func autoStartSupported() bool {
+	return true
 }

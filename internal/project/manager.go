@@ -57,6 +57,12 @@ func (m *Manager) Remove(path string) {
 	delete(m.projects, path)
 }
 
+func (m *Manager) SetID(path string, id int64) {
+	if p, ok := m.projects[path]; ok {
+		p.ID = id
+	}
+}
+
 func (m *Manager) Count() int {
 	return len(m.projects)
 }

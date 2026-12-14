@@ -21,6 +21,10 @@ type settingsUI struct {
 	applyAuto   widget.Clickable
 	reloadAuto  widget.Clickable
 	autoSynced  bool
+
+	editorCmd    widget.Editor
+	saveEditor   widget.Clickable
+	editorSynced bool
 }
 
 func (p *settingsUI) init(ui *UI) {
@@ -29,9 +33,14 @@ func (p *settingsUI) init(ui *UI) {
 	p.autoDelay.SetText("10")
 	p.autoApache.Value = true
 	p.autoMariaDB.Value = true
+	p.editorCmd.SingleLine = true
 }
 
 func (p *settingsUI) onSnapshot(s *snapshot) {
+	if s.AutoStart.Loaded && !p.editorSynced {
+		p.editorSynced = true
+		p.editorCmd.SetText(s.EditorCommand)
+	}
 	if !s.AutoStart.Loaded || p.autoSynced {
 		return
 	}
@@ -59,6 +68,12 @@ func (p *settingsUI) clicks(gtx layout.Context, ui *UI) {
 	}
 	if p.applyAuto.Clicked(gtx) {
 		p.applyAutoStart(ui)
+	}
+	if p.saveEditor.Clicked(gtx) {
+		cmd := strings.TrimSpace(p.editorCmd.Text())
+		ui.request("settings:editor", func(c *controller) *outcome {
+			return c.saveEditorCommand(cmd)
+		})
 	}
 }
 
@@ -101,12 +116,14 @@ func (p *settingsUI) layout(gtx layout.Context, ui *UI) layout.Dimensions {
 		}),
 		layout.Rigid(vSpacer(20)),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return material.List(ui.theme, &p.list).Layout(gtx, 3, func(gtx layout.Context, index int) layout.Dimensions {
+			return material.List(ui.theme, &p.list).Layout(gtx, 4, func(gtx layout.Context, index int) layout.Dimensions {
 				var w layout.Widget
 				switch index {
 				case 0:
 					w = func(gtx layout.Context) layout.Dimensions { return p.autostartCard(gtx, ui) }
 				case 1:
+					w = func(gtx layout.Context) layout.Dimensions { return p.editorCard(gtx, ui) }
+				case 2:
 					w = func(gtx layout.Context) layout.Dimensions { return p.pathsCard(gtx, ui) }
 				default:
 					w = func(gtx layout.Context) layout.Dimensions { return p.aboutCard(gtx, ui) }
@@ -120,7 +137,55 @@ func (p *settingsUI) layout(gtx layout.Context, ui *UI) layout.Dimensions {
 	)
 }
 
+func (p *settingsUI) editorCard(gtx layout.Context, ui *UI) layout.Dimensions {
+	detected := "None detected on PATH / standard locations"
+	if len(ui.snap.DetectedEditors) > 0 {
+		detected = strings.Join(ui.snap.DetectedEditors, ", ")
+	}
+	busy := ui.busy["settings:editor"]
+
+	return ui.card(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return ui.txt(15, fontSemiBold, pal.Text, "Code Editor").Layout(gtx)
+			}),
+			layout.Rigid(vSpacer(4)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return ui.txt(12, fontNormal, pal.TextMuted, "Auto-detected: "+detected).Layout(gtx)
+			}),
+			layout.Rigid(vSpacer(12)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return ui.textField(gtx, &p.editorCmd, "Custom editor command (leave blank to auto-detect)", nil)
+					}),
+					layout.Rigid(hSpacer(10)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return ui.button(gtx, &p.saveEditor, "Save", btnPrimary, !busy)
+					}),
+				)
+			}),
+		)
+	})
+}
+
 func (p *settingsUI) autostartCard(gtx layout.Context, ui *UI) layout.Dimensions {
+	if !autoStartSupported() {
+		return ui.card(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return ui.txt(17, fontSemiBold, pal.Text, "Windows auto-start").Layout(gtx)
+				}),
+				layout.Rigid(vSpacer(4)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := ui.txt(12, fontNormal, pal.TextMuted, "Registering WorkBench as a background service is available on Windows only.")
+					l.MaxLines = 2
+					return l.Layout(gtx)
+				}),
+			)
+		})
+	}
+
 	auto := ui.snap.AutoStart
 	busy := ui.busy["settings:autostart"]
 	status := "Disabled"

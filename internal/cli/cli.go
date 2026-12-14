@@ -8,11 +8,27 @@ import (
 
 	"github.com/akilama471/WorkBench/internal/app"
 	"github.com/akilama471/WorkBench/internal/site"
+	"github.com/akilama471/WorkBench/internal/version"
 	"github.com/akilama471/WorkBench/internal/winsvc"
 )
 
 // Run executes the WorkBench command line interface.
 func Run() {
+	args := os.Args[1:]
+
+	// Handle informational commands before touching the filesystem or database.
+	// A version/help query should work even if the environment is not initialized.
+	if len(args) == 1 {
+		switch args[0] {
+		case "version", "--version":
+			fmt.Print(version.Full())
+			return
+		case "help", "--help", "-h":
+			printUsage()
+			return
+		}
+	}
+
 	rootDir := resolveRootDir()
 
 	application, err := app.New(rootDir)
@@ -27,7 +43,6 @@ func Run() {
 		os.Exit(1)
 	}
 
-	args := os.Args[1:]
 	if len(args) == 0 {
 		printUsage()
 		os.Exit(0)
@@ -63,8 +78,14 @@ func Run() {
 		handlePortsCommand(application, cmdArgs)
 	case "install", "-install":
 		handleInstallCommand(application, cmdArgs)
+	case "packages", "package":
+		handlePackagesCommand(application, cmdArgs)
 	case "service":
 		handleWindowsServiceCommand(application, cmdArgs)
+	case "version", "--version":
+		fmt.Print(version.Full())
+	case "help", "--help", "-h":
+		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n", cmd)
 		printUsage()
@@ -106,8 +127,14 @@ func printUsage() {
 	fmt.Println("  workbench project scan               Scan www/ directory for local projects")
 	fmt.Println("  workbench project add <path>         Register a custom project path")
 	fmt.Println("  workbench project remove <path>      Unregister a tracked project")
+	fmt.Println("  workbench project domain <path> ...  Configure per-project *.test domain and vhost")
+	fmt.Println("  workbench project open <path>        Open project folder, editor, .htaccess, or vhost")
+	fmt.Println("  workbench project browse <path>      Open project *.test URL in browser")
+	fmt.Println("  workbench install <service> <version> Install a package from the bundled catalog")
 	fmt.Println("  workbench install <service> <zip>    Extract and install runtime package from zip")
+	fmt.Println("  workbench packages list [service]    List packages available in the catalog")
 	fmt.Println("  workbench -install <service> <zip>   Extract and install runtime package from zip")
+	fmt.Println("  workbench version                    Show version information")
 	fmt.Println()
 	fmt.Println("Services: apache, mariadb, mysql, php")
 }
@@ -229,19 +256,25 @@ func handleProjectCommand(application *app.Application, args []string) {
 
 	switch args[0] {
 	case "list":
-		projects, err := application.ListProjects()
+		details, err := application.ListProjectDetails()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
-		if len(projects) == 0 {
+		if len(details) == 0 {
 			fmt.Println("No projects tracked. Run 'workbench project scan' to discover projects in www/")
 			return
 		}
-		fmt.Printf("%-20s  %-12s  %s\n", "NAME", "TYPE", "PATH")
-		fmt.Println(strings.Repeat("-", 60))
-		for _, p := range projects {
-			fmt.Printf("%-20s  %-12s  %s\n", p.Name, p.Type, p.Path)
+		fmt.Printf("%-18s  %-10s  %-22s  %-8s  %s\n", "NAME", "TYPE", "DOMAIN", "SERVER", "PATH")
+		fmt.Println(strings.Repeat("-", 90))
+		for _, d := range details {
+			dom := "-"
+			srv := "-"
+			if d.Site != nil {
+				dom = d.Site.Domain
+				srv = d.Site.WebServer
+			}
+			fmt.Printf("%-18s  %-10s  %-22s  %-8s  %s\n", d.Project.Name, d.Project.Type, dom, srv, d.Project.Path)
 		}
 
 	case "scan":
@@ -285,31 +318,206 @@ func handleProjectCommand(application *app.Application, args []string) {
 		}
 		fmt.Printf("Project at '%s' removed from tracked list.\n", args[1])
 
+	case "domain":
+		handleProjectDomainCommand(application, args[1:])
+
+	case "open":
+		if len(args) < 2 {
+			fmt.Fprintf(os.Stderr, "Usage: workbench project open <path> [--editor|--htaccess|--vhost]\n")
+			os.Exit(1)
+		}
+		mode := ""
+		for _, a := range args[2:] {
+			switch a {
+			case "--editor":
+				mode = "editor"
+			case "--htaccess":
+				mode = "htaccess"
+			case "--vhost":
+				mode = "vhost"
+			}
+		}
+		var err error
+		switch mode {
+		case "editor":
+			err = application.OpenProjectInEditor(args[1])
+		case "htaccess", "vhost":
+			err = application.OpenProjectConfigInEditor(args[1], mode)
+		default:
+			err = application.OpenProjectFolder(args[1])
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "browse":
+		if len(args) < 2 {
+			fmt.Fprintf(os.Stderr, "Usage: workbench project browse <path>\n")
+			os.Exit(1)
+		}
+		if err := application.OpenProjectURL(args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown project command: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "Usage: workbench project <list|scan|add|remove> [path]\n")
+		fmt.Fprintf(os.Stderr, "Usage: workbench project <list|scan|add|remove|domain|open|browse> [args]\n")
 		os.Exit(1)
 	}
 }
 
-func handleInstallCommand(application *app.Application, args []string) {
+func handleProjectDomainCommand(application *app.Application, args []string) {
 	if len(args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: workbench install <apache|mariadb|mysql|php> <path_to_zip>\n")
-		fmt.Fprintf(os.Stderr, "   or: workbench -install <apache|mariadb|mysql|php> <path_to_zip>\n")
+		fmt.Fprintf(os.Stderr, "Usage: workbench project domain <path> <enable|disable> [--domain x.test] [--server apache|nginx] [--php ver] [--root dir] [--ssl]\n")
 		os.Exit(1)
 	}
+	projPath := args[0]
+	action := args[1]
 
-	serviceType := args[0]
-	zipPath := args[1]
-
-	fmt.Printf("Extracting and installing %s from %s...\n", capitalise(serviceType), zipPath)
-	version, err := application.InstallPackage(serviceType, zipPath)
+	cfg, err := application.GetProjectSettings(projPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 
-	fmt.Printf("%s version %s installed successfully to bin/%s/%s.\n", capitalise(serviceType), version, strings.ToLower(serviceType), version)
+	switch action {
+	case "disable":
+		cfg.Enabled = false
+	case "enable":
+		cfg.Enabled = true
+		for i := 2; i < len(args); i++ {
+			switch args[i] {
+			case "--domain":
+				if i+1 < len(args) {
+					cfg.Domain = args[i+1]
+					i++
+				}
+			case "--server":
+				if i+1 < len(args) {
+					cfg.WebServer = args[i+1]
+					i++
+				}
+			case "--php":
+				if i+1 < len(args) {
+					cfg.PHPVersion = args[i+1]
+					i++
+				}
+			case "--root":
+				if i+1 < len(args) {
+					cfg.DocumentRoot = args[i+1]
+					i++
+				}
+			case "--ssl":
+				cfg.SSL = true
+			}
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown domain action: %s (want enable or disable)\n", action)
+		os.Exit(1)
+	}
+
+	warnings, err := application.SaveProjectSettings(projPath, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
+	}
+	if cfg.Enabled {
+		fmt.Printf("Project domain %s (%s) saved.\n", cfg.Domain, cfg.WebServer)
+	} else {
+		fmt.Println("Project domain disabled.")
+	}
+}
+
+func handleInstallCommand(application *app.Application, args []string) {
+	if len(args) < 2 {
+		fmt.Fprintf(os.Stderr, "Usage: workbench install <service> <version>\n")
+		fmt.Fprintf(os.Stderr, "   or: workbench install <service> <path_to_zip>\n")
+		fmt.Fprintf(os.Stderr, "   or: workbench -install <service> <path_to_zip>\n")
+		os.Exit(1)
+	}
+
+	serviceType := args[0]
+	source := args[1]
+
+	if looksLikeZipPath(source) {
+		fmt.Printf("Extracting and installing %s from %s...\n", capitalise(serviceType), source)
+		version, err := application.InstallPackage(serviceType, source)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s version %s installed successfully to bin/%s/%s.\n", capitalise(serviceType), version, strings.ToLower(serviceType), version)
+		return
+	}
+
+	fmt.Printf("Downloading %s %s from the package catalog...\n", capitalise(serviceType), source)
+	version, err := application.InstallCatalogPackage(serviceType, source)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Run 'workbench packages list' to see available versions.\n")
+		os.Exit(1)
+	}
+	fmt.Printf("%s version %s installed successfully.\n", capitalise(serviceType), version)
+}
+
+// looksLikeZipPath reports whether the argument is a local archive rather than
+// a catalog version. Versions never contain path separators or a .zip suffix.
+func looksLikeZipPath(arg string) bool {
+	if strings.HasSuffix(strings.ToLower(arg), ".zip") {
+		return true
+	}
+	if strings.ContainsAny(arg, `/\`) {
+		return true
+	}
+	info, err := os.Stat(arg)
+	return err == nil && !info.IsDir()
+}
+
+func handlePackagesCommand(application *app.Application, args []string) {
+	action := "list"
+	filter := ""
+	if len(args) > 0 {
+		action = args[0]
+	}
+	if len(args) > 1 {
+		filter = args[1]
+	}
+
+	switch action {
+	case "list":
+		packages := application.CatalogPackages()
+		if len(packages) == 0 {
+			fmt.Println("No catalog packages are available for this platform.")
+			return
+		}
+
+		printed := 0
+		fmt.Printf("%-12s %-10s %-16s %-10s %s\n", "PACKAGE", "VERSION", "PLATFORM/ARCH", "TYPE", "STATUS")
+		for _, p := range packages {
+			if filter != "" && !strings.EqualFold(p.ID, filter) {
+				continue
+			}
+			status := "available"
+			if p.Installed {
+				status = "installed"
+			}
+			fmt.Printf("%-12s %-10s %-16s %-10s %s\n", p.ID, p.Version, p.Platform+"/"+p.Arch, p.Type, status)
+			printed++
+		}
+		if printed == 0 {
+			fmt.Printf("No catalog packages matched %q.\n", filter)
+		}
+	case "refresh":
+		fmt.Println("The package catalog is bundled with this WorkBench build; there is nothing to refresh.")
+	default:
+		fmt.Fprintf(os.Stderr, "Usage: workbench packages list [service]\n")
+		os.Exit(1)
+	}
 }
 
 func capitalise(s string) string {
@@ -529,7 +737,7 @@ func handlePhpMyAdminCommand(application *app.Application, args []string) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("phpMyAdmin configured on phpmyadmin.test")
+	fmt.Println("phpMyAdmin configured: http://phpmyadmin.test and http://localhost/phpmyadmin")
 }
 
 func handlePortsCommand(application *app.Application, args []string) {

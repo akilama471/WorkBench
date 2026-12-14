@@ -94,12 +94,22 @@ type ProjectRecord struct {
 }
 
 func (d *Database) SaveProject(name, path, projectType string) error {
+	_, err := d.SaveProjectReturningID(name, path, projectType)
+	return err
+}
+
+func (d *Database) SaveProjectReturningID(name, path, projectType string) (int64, error) {
 	_, err := d.db.Exec(
 		`INSERT INTO projects (name, path, type, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
 		 ON CONFLICT(path) DO UPDATE SET name = excluded.name, type = excluded.type, updated_at = CURRENT_TIMESTAMP`,
 		name, path, projectType,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	err = d.db.QueryRow(`SELECT id FROM projects WHERE path = ?`, path).Scan(&id)
+	return id, err
 }
 
 func (d *Database) GetAllProjects() ([]*ProjectRecord, error) {

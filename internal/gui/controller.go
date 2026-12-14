@@ -15,6 +15,8 @@ import (
 
 	backend "github.com/akilama471/WorkBench/internal/app"
 	"github.com/akilama471/WorkBench/internal/filesystem"
+	"github.com/akilama471/WorkBench/internal/platform"
+	"github.com/akilama471/WorkBench/internal/project"
 	"github.com/akilama471/WorkBench/internal/winsvc"
 )
 
@@ -37,15 +39,17 @@ type task struct {
 }
 
 type ctrlState struct {
-	services     map[string]serviceInfo
-	runtimes     map[string]runtimeInfo
-	pmaInstalled bool
-	php          string
-	phpVersions  []string
-	projects     []projectInfo
-	paths        map[string]string
-	autostart    autostartInfo
-	logs         map[string]logDoc
+	services        map[string]serviceInfo
+	runtimes        map[string]runtimeInfo
+	pmaInstalled    bool
+	php             string
+	phpVersions     []string
+	projects        []projectInfo
+	paths           map[string]string
+	autostart       autostartInfo
+	editorCommand   string
+	detectedEditors []string
+	logs            map[string]logDoc
 
 	statusLoaded   bool
 	versionsLoaded bool
@@ -192,11 +196,15 @@ func (c *controller) snapshot() *snapshot {
 		Projects:            append([]projectInfo(nil), c.state.projects...),
 		Paths:               copyStrings(c.state.paths),
 		AutoStart:           c.state.autostart,
+		EditorCommand:       c.state.editorCommand,
+		DetectedEditors:     append([]string(nil), c.state.detectedEditors...),
 		Logs:                make(map[string]logDoc, len(c.state.logs)),
 		LogPaths:            copyStrings(c.logPaths),
 		StatusLoaded:        c.state.statusLoaded,
 		VersionsLoaded:      c.state.versionsLoaded,
 		ProjectsLoaded:      c.state.projectsLoaded,
+		Catalog:             buildCatalog(c.app),
+		CatalogLoaded:       true,
 	}
 	s.AutoStart.Services = append([]string(nil), c.state.autostart.Services...)
 	for k, v := range c.state.services {
@@ -321,14 +329,37 @@ func (c *controller) refreshVersions() {
 }
 
 func (c *controller) refreshProjects() error {
-	projects, err := c.app.ListProjects()
+	details, err := c.app.ListProjectDetails()
 	if err != nil {
 		return err
 	}
 
-	list := make([]projectInfo, 0, len(projects))
-	for _, p := range projects {
-		list = append(list, projectInfo{Name: p.Name, Path: p.Path, Type: p.Type})
+	list := make([]projectInfo, 0, len(details))
+	for _, d := range details {
+		p := d.Project
+		item := projectInfo{
+			Name: p.Name,
+			Path: p.Path,
+			Type: p.Type,
+		}
+		if d.Site != nil {
+			item.DomainEnabled = true
+			item.Domain = d.Site.Domain
+			item.WebServer = d.Site.WebServer
+			item.PHPVersion = d.Site.PHPVersion
+			item.DocumentRoot = d.Site.DocumentRoot
+			item.SSL = d.Site.SSLEnabled
+			item.Aliases = append([]string(nil), d.Site.Aliases...)
+			item.ExtraDirectives = d.Site.ExtraDirectives
+		} else if def, err := c.app.GetProjectSettings(p.Path); err == nil {
+			item.Domain = def.Domain
+			item.WebServer = def.WebServer
+			item.DocumentRoot = def.DocumentRoot
+		}
+		if dirs, err := project.ListSubdirectories(p.Path); err == nil {
+			item.RunningDirs = dirs
+		}
+		list = append(list, item)
 	}
 	sort.SliceStable(list, func(i, j int) bool {
 		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
@@ -351,6 +382,13 @@ func (c *controller) refreshAutoStart() {
 		}
 	}
 	c.state.autostart = info
+	c.state.editorCommand = c.app.EditorCommand()
+	eds := c.app.DetectedEditors()
+	names := make([]string, 0, len(eds))
+	for _, e := range eds {
+		names = append(names, e.Name)
+	}
+	c.state.detectedEditors = names
 }
 
 func (c *controller) readLog(id string) {
@@ -506,6 +544,34 @@ func (c *controller) installPackage(kind, zipPath string) *outcome {
 	return &outcome{success: fmt.Sprintf("Installed %s %s.", serviceLabel(kind), version)}
 }
 
+func (c *controller) installCatalogPackage(kind, version string) *outcome {
+	installed, err := c.app.InstallCatalogPackage(kind, version)
+	c.refreshStatuses()
+	c.refreshVersions()
+	if err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{success: fmt.Sprintf("Installed %s %s from the package catalog.", serviceLabel(kind), installed)}
+}
+
+func buildCatalog(a *backend.Application) []catalogInfo {
+	packages := a.CatalogPackages()
+	catalog := make([]catalogInfo, 0, len(packages))
+	for _, p := range packages {
+		catalog = append(catalog, catalogInfo{
+			ID:        p.ID,
+			Name:      p.Name,
+			Version:   p.Version,
+			Type:      p.Type,
+			Platform:  p.Platform,
+			Arch:      p.Arch,
+			Size:      p.Size,
+			Installed: p.Installed,
+		})
+	}
+	return catalog
+}
+
 func (c *controller) applyAutoStart(enabled bool, delaySec int, services []string) *outcome {
 	var err error
 	if enabled {
@@ -565,7 +631,7 @@ func (c *controller) configurePhpMyAdmin() *outcome {
 	if err := c.app.ConfigurePhpMyAdmin(3306, "apache", false); err != nil {
 		return &outcome{err: err}
 	}
-	return &outcome{success: "phpMyAdmin configured on phpmyadmin.test."}
+	return &outcome{success: "phpMyAdmin configured: phpmyadmin.test and localhost/phpmyadmin."}
 }
 
 func (c *controller) openConfig(id string) *outcome {
@@ -612,8 +678,64 @@ func (c *controller) openConfig(id string) *outcome {
 		}
 	}
 
-	if err := openInSystem(target); err != nil {
+	if err := platform.OpenPath(target); err != nil {
 		return &outcome{err: err}
 	}
 	return &outcome{info: fmt.Sprintf("Opened %s config.", serviceLabel(id))}
+}
+
+func (c *controller) openProjectFolder(path string) *outcome {
+	if err := c.app.OpenProjectFolder(path); err != nil {
+		return &outcome{err: err}
+	}
+	return nil
+}
+
+func (c *controller) openProjectEditor(path string) *outcome {
+	if err := c.app.OpenProjectInEditor(path); err != nil {
+		return &outcome{err: err}
+	}
+	return nil
+}
+
+func (c *controller) openProjectURL(path string) *outcome {
+	if err := c.app.OpenProjectURL(path); err != nil {
+		return &outcome{err: err}
+	}
+	return nil
+}
+
+func (c *controller) openProjectConfig(path, kind string) *outcome {
+	if err := c.app.OpenProjectConfigInEditor(path, kind); err != nil {
+		return &outcome{err: err}
+	}
+	return &outcome{info: fmt.Sprintf("Opened %s in editor.", kind)}
+}
+
+func (c *controller) saveProjectSettings(path string, cfg backend.ProjectSiteSettings) *outcome {
+	warnings, err := c.app.SaveProjectSettings(path, cfg)
+	if err != nil {
+		return &outcome{err: err}
+	}
+	if err := c.refreshProjects(); err != nil {
+		return &outcome{err: err}
+	}
+	if len(warnings) > 0 {
+		return &outcome{info: strings.Join(warnings, " ")}
+	}
+	if cfg.Enabled {
+		return &outcome{success: fmt.Sprintf("Saved %s (%s).", cfg.Domain, cfg.WebServer)}
+	}
+	return &outcome{success: "Disabled project domain."}
+}
+
+func (c *controller) saveEditorCommand(cmd string) *outcome {
+	if err := c.app.SetEditorCommand(cmd); err != nil {
+		return &outcome{err: err}
+	}
+	c.state.editorCommand = c.app.EditorCommand()
+	if c.state.editorCommand == "" {
+		return &outcome{success: "Code editor reset to auto-detect."}
+	}
+	return &outcome{success: "Code editor command saved."}
 }

@@ -273,6 +273,18 @@ func (s *Supervisor) Restart() error {
 	return s.Start()
 }
 
+// ConfigTest validates the service configuration without starting or reloading.
+func (s *Supervisor) ConfigTest() error {
+	inst, err := s.def.Resolve(s.env)
+	if err != nil {
+		return err
+	}
+	if err := s.def.Prepare(s.env, inst); err != nil {
+		return err
+	}
+	return s.def.Validate(s.env, inst)
+}
+
 // Reload applies configuration changes without a full restart if supported.
 func (s *Supervisor) Reload() error {
 	r, ok := s.def.(Reloader)
