@@ -98,67 +98,38 @@ WorkBench will use Go for:
 
 # ADR-002 — Use Fyne for the Native GUI
 
-**Status:** Superseded by ADR-008
+**Status:** Superseded by ADR-026 (and historically by ADR-027)
 
 ## Decision
 
-WorkBench originally selected **Fyne** for the desktop GUI, but has now removed Fyne in favor of a pure-Go CLI-first architecture (ADR-008) with plans for a Qt desktop GUI.
+WorkBench originally selected **Fyne** for the desktop GUI.
 
 ## Context
 
-The GUI must be:
+The GUI needed to be native-oriented, lightweight, cross-platform, written in
+Go, and simple to maintain.
 
-* Native-oriented.
-* Lightweight.
-* Cross-platform.
-* Written in Go.
-* Simple to maintain.
+## Reasons (historical)
 
-## Reasons
-
-Fyne allows the GUI to remain inside the Go ecosystem.
-
-This avoids creating a separate frontend technology stack.
+Fyne allowed the GUI to remain inside the Go ecosystem and avoided a separate
+frontend stack.
 
 ## Alternatives Considered
 
-### Electron
+### Electron / React / WebView
 
-Rejected.
-
-Reasons:
-
-* High memory usage.
-* Bundled browser runtime.
-* Heavy desktop application footprint.
-* Unnecessary web technology.
-
-### React
-
-Rejected for the desktop GUI.
-
-React is a web UI technology and would require a separate desktop runtime or web-based architecture.
-
-### WebView
-
-Rejected.
-
-The GUI should not depend on a browser engine.
+Rejected — web-technology desktop runtimes conflict with the native,
+lightweight, offline product goals.
 
 ### Qt / C++
 
-Not selected because the project is primarily implemented in Go.
+Not selected at the time because the project is primarily implemented in Go.
 
 ## Consequence
 
-The GUI must use Fyne.
-
-The GUI must not introduce:
-
-* Electron.
-* React.
-* Vue.
-* WebView-based architecture.
+This decision was later reversed. Fyne was removed (ADR-026) and the shipped
+desktop GUI is built with Gio (ADR-027). The "no Electron / no React / no
+WebView" constraint remains in force.
 
 ---
 
@@ -919,22 +890,80 @@ Do not make the system more complicated than the developer problem requires.
 
 ---
 
-# ADR-008 — Remove Fyne GUI and Transition to CLI-First Core Engine with Qt GUI Roadmap
+# ADR-026 — Remove Fyne GUI and Restore a Headless Core
+
+**Status:** Accepted (GUI direction superseded by ADR-027)
+
+## Decision
+
+WorkBench removed the Fyne GUI and its dependencies, returning to a headless,
+pure-Go core that can be built and tested without the Fyne/OpenGL/GLFW
+toolchain. A future native GUI was to be evaluated without coupling it to the
+core engine.
+
+## Context
+
+* Fyne introduced heavy native CGO/GCC toolchain requirements on Windows
+  (OpenGL/GLFW), making building and testing complex.
+* WorkBench's core engine (`internal/app`, `internal/core`, `internal/service`,
+  `internal/runtime`, `internal/database`) is strictly headless and independent
+  of any GUI.
+* Removing Fyne stripped desktop CGO dependencies from the core and restored
+  fast `go build` / `go test ./...` workflows.
+
+## Consequences
+
+* `fyne.io/fyne/v2` dependencies and the old `ui/` directory were removed.
+* The core remained usable through the CLI and application layer.
+* Qt was considered as a possible next GUI, but was not shipped; see ADR-027.
+
+---
+
+# ADR-027 — Use Gio for the Native Desktop GUI
 
 **Status:** Accepted
 
 ## Decision
 
-WorkBench will completely remove Fyne GUI and its dependencies. WorkBench will focus on maintaining a pure-Go CLI-first engine (`workbench` / `workbench-cli`). Future GUI development will target **Qt** (via IPC backend, C-shared library, or native bindings).
+WorkBench's native desktop GUI is built with **Gio** (`gioui.org`), an
+immediate-mode GUI toolkit written in Go.
+
+The GUI lives in `internal/gui`. The desktop entry point is
+`cmd/workbench-gui` (release binary name: `workbench` / `workbench.exe`). The
+CLI remains `cmd/workbench-cli` (release binary name: `workbench-cli`). Both
+use the same Go core engine.
 
 ## Context
 
-* Fyne introduced heavy native CGO/GCC toolchain requirements on Windows (`OpenGL`, `GLFW`), making building and testing complex.
-* WorkBench's core engine (`internal/app`, `internal/core`, `internal/service`, `internal/runtime`, `internal/database`) is strictly headless and 100% independent of any GUI.
-* Removing Fyne strips out all desktop CGO dependencies, enabling instant `go build` and `go test ./...` in pure Go mode.
+WorkBench needs a native desktop interface, but must remain:
+
+* Native (no Electron, no React/Vue/Angular, no HTML/CSS/WebView).
+* Lightweight and developer-focused.
+* Cross-platform (Windows first, then Linux/macOS).
+* Architecturally separated from the core engine.
+
+After removing Fyne (ADR-026), Qt was evaluated as a roadmap option. Shipping a
+Qt binding would have introduced a second language/toolchain boundary and a
+larger packaging story. Gio keeps the GUI in Go and fits the existing module
+structure.
+
+## Reasons
+
+* **Go-native:** GUI code is Go, reviewed and tested with the same toolchain.
+* **Native application:** no browser engine or web runtime.
+* **Small surface area:** the GUI is a thin presentation layer over
+  `internal/app`/core managers.
+* **Build reality:** Windows GUI builds work with `CGO_ENABLED=0`; Linux/macOS
+  GUI builds require CGO and system GUI headers, which CI installs on native
+  runners.
 
 ## Consequences
 
-* Fyne dependencies (`fyne.io/fyne/v2`) and `ui/` directory are completely removed.
-* The application builds and runs as a pure Go CLI binary (`workbench` / `workbench-cli`).
-* Qt GUI integration can be developed in a subsequent phase without impacting the Go core engine.
+* `go.mod` depends on `gioui.org` (and `github.com/sqweek/dialog` for native
+  file dialogs).
+* The GUI must not contain domain logic; it calls the application/core layer.
+* Core packages must not import `internal/gui` or Gio.
+* Cross-platform GUI builds are produced on native OS runners (see the
+  GoReleaser configs and release workflow).
+* The "no web technology for the desktop GUI" rule from ADR-004 remains
+  non-negotiable.

@@ -72,37 +72,42 @@ If you are unsure whether an idea fits WorkBench, open a discussion or issue bef
 
 You should have:
 
-* Go
+* Go (the version declared in `go.mod`, currently 1.26.5+)
 * Git
 
-The project is primarily developed on Windows during Phase 1.
-
-Future development will include:
-
-* Linux
-* macOS
+Windows is the primary development target, but the codebase and CI are
+cross-platform (Windows, Linux, macOS). Linux/macOS GUI builds require CGO and
+the system GUI development packages listed in `README.md`.
 
 ---
 
 # 4. Repository Structure
 
-The project follows this structure:
+The project follows this structure (current shape):
 
-```text id="w55wy5"
+```text
 workbench/
 │
-├── cmd/
-├── internal/
-├── pkg/
-├── ui/
+├── .github/      # CI and release workflows
+├── cmd/          # Entry points (workbench-gui, workbench-cli)
+├── internal/     # Core engine, CLI, Gio GUI (internal/gui), platform code
+├── pkg/          # Shared models/events
 ├── resources/
+├── scripts/      # Cross-platform build helper (go run ./scripts)
 ├── tests/
 │
 ├── AGENTS.md
-├── ROADMAP.md
 ├── ARCHITECTURE.md
-└── CONTRIBUTING.md
+├── CHANGELOG.md
+├── CLI.md
+├── CONTRIBUTING.md
+├── DECISIONS.md
+├── README.md
+├── ROADMAP.md
+└── SPEC.md
 ```
+
+Project documents live at the repository root (there is no `docs/` directory).
 
 Before adding a new package, determine which architectural layer it belongs to.
 
@@ -152,14 +157,14 @@ perf/reduce-startup-time
 
 ## Documentation
 
-```text id="b2g9jw"
-docs/<short-description>
+```text
+docs-change/<short-description>
 ```
 
 Example:
 
-```text id="k1cy41"
-docs/package-manifest
+```text
+docs-change/package-manifest
 ```
 
 ## Refactoring

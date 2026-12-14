@@ -120,10 +120,11 @@ At minimum:
 cmd/
 internal/
 pkg/
-ui/
 resources/
 tests/
 ```
+
+(The GUI lives in `internal/gui` and is launched by `cmd/workbench-gui`.)
 
 ### Acceptance Criteria
 
@@ -137,9 +138,11 @@ tests/
 Create:
 
 ```text
-cmd/workbench/main.go
+cmd/workbench-gui/main.go
 cmd/workbench-cli/main.go
 ```
+
+(`cmd/workbench-gui` builds the desktop binary named `workbench`.)
 
 ### Requirements
 
@@ -150,7 +153,7 @@ cmd/workbench-cli/main.go
 ### Acceptance Criteria
 
 ```bash
-go build ./cmd/workbench
+go build ./cmd/workbench-gui
 go build ./cmd/workbench-cli
 ```
 
@@ -1034,18 +1037,25 @@ The CLI must:
 
 # 15. Milestone 12 — Native GUI
 
+> **Status note (current):** the shipped GUI is implemented with **Gio**
+> (`gioui.org`) in `internal/gui`, launched by `cmd/workbench-gui` (binary
+> name: `workbench` / `workbench.exe`). The original plan below referenced Fyne
+> and a top-level `ui/` directory; those are historical plan details, not the
+> current implementation. See `DECISIONS.md` ADR-026/ADR-027.
+
 ## Goal
 
-Build a minimal Fyne GUI.
+Build a minimal native GUI.
 
 ---
 
-## Task 12.1 — Create Fyne Application
+## Task 12.1 — Create GUI Application
 
-Create:
+Create the GUI in:
 
 ```text
-ui/
+internal/gui/
+cmd/workbench-gui/main.go
 ```
 
 The GUI must use the application layer.
@@ -1219,12 +1229,12 @@ Phase 1 is complete only when all of the following are true.
 ## Architecture
 
 * [ ] Go core exists.
-* [ ] GUI uses Fyne.
-* [ ] No Electron.
-* [ ] No React.
-* [ ] No WebView.
-* [ ] CLI and GUI share the core.
-* [ ] Platform-specific process code is isolated.
+* [x] Native GUI exists (Gio, `internal/gui`, `cmd/workbench-gui`).
+* [x] No Electron.
+* [x] No React.
+* [x] No WebView.
+* [x] CLI and GUI share the core.
+* [x] Platform-specific process code is isolated.
 
 ## Environment
 
@@ -1278,11 +1288,11 @@ Phase 1 is complete only when all of the following are true.
 
 ## GUI
 
-* [ ] Fyne application starts.
-* [ ] Dashboard displays services.
-* [ ] Service actions work.
-* [ ] PHP selector works.
-* [ ] GUI uses the core layer.
+* [x] Native Gio GUI application starts (`cmd/workbench-gui`).
+* [x] Dashboard displays services/runtimes.
+* [x] Service actions work.
+* [x] PHP selector works.
+* [x] GUI uses the core/application layer.
 
 ## Quality
 
