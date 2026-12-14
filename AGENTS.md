@@ -59,11 +59,16 @@ Do not introduce a web frontend.
 
 The application is a **native desktop application**.
 
-The target GUI technology is:
+The desktop GUI is built with:
 
-> **Qt**
+> **Gio** (`gioui.org`) — a native, immediate-mode Go GUI toolkit.
 
-The Fyne GUI dependencies have been completely removed. The application currently operates as a lightweight, pure-Go CLI-first platform, with Qt GUI integration targeted for a subsequent phase.
+The GUI lives in `internal/gui` and is built by `cmd/workbench-gui` (release
+binary name: `workbench` / `workbench.exe`). The CLI lives in
+`cmd/workbench-cli`. Both share the same Go core engine.
+
+Historical note: the project previously used Fyne and later considered Qt; those
+directions were superseded. See `DECISIONS.md` (ADR-002, ADR-008, ADR-026).
 
 ---
 
@@ -237,20 +242,20 @@ Use the following high-level architecture:
 
 ```text
 ┌──────────────────────────────────────────────┐
-│                  WorkBench GUI                  │
-│                   Fyne                       │
+│                  WorkBench GUI                │
+│             Gio (internal/gui)               │
 └──────────────────────┬───────────────────────┘
                        │
                        ▼
 ┌──────────────────────────────────────────────┐
-│              WorkBench Core Engine              │
-│                    Go                        │
+│            WorkBench Core Engine             │
+│                     Go                       │
 │                                              │
 │  Service Manager                             │
 │  Runtime Manager                             │
 │  Package Manager                             │
 │  Configuration Manager                       │
-│  Process Manager                              │
+│  Process Manager                             │
 │  Environment Manager                         │
 │  Project Manager                              │
 └──────┬─────────┬─────────┬───────────────────┘
@@ -304,121 +309,53 @@ Use this structure unless the repository already contains a well-designed equiva
 ```text
 workbench/
 │
+├── .github/                 # CI and release workflows
 ├── cmd/
-│   ├── workbench/
+│   ├── workbench-gui/       # Native Gio desktop GUI (binary: workbench)
 │   │   └── main.go
 │   │
-│   └── workbench-cli/
+│   └── workbench-cli/       # CLI (binary: workbench-cli)
 │       └── main.go
 │
 ├── internal/
 │   │
-│   ├── app/
-│   │   ├── application.go
-│   │   └── container.go
-│   │
-│   ├── core/
-│   │   ├── service_manager.go
-│   │   ├── runtime_manager.go
-│   │   └── environment_manager.go
-│   │
-│   ├── service/
-│   │   ├── service.go
-│   │   ├── manager.go
-│   │   │
-│   │   ├── apache/
-│   │   │   └── apache.go
-│   │   │
-│   │   └── mariadb/
-│   │       └── mariadb.go
-│   │
-│   ├── runtime/
-│   │   ├── runtime.go
-│   │   ├── manager.go
-│   │   │
-│   │   └── php/
-│   │       ├── php.go
-│   │       ├── manager.go
-│   │       └── version.go
-│   │
-│   ├── package/
-│   │   ├── package.go
-│   │   ├── manager.go
-│   │   ├── manifest.go
-│   │   └── repository.go
-│   │
-│   ├── process/
-│   │   ├── process.go
-│   │   ├── manager.go
-│   │   ├── process_windows.go
-│   │   ├── process_linux.go
-│   │   └── process_darwin.go
-│   │
-│   ├── config/
-│   │   ├── config.go
-│   │   ├── loader.go
-│   │   └── writer.go
-│   │
-│   ├── filesystem/
-│   │   ├── paths.go
-│   │   ├── directories.go
-│   │   └── archive.go
-│   │
-│   ├── project/
-│   │   ├── project.go
-│   │   ├── manager.go
-│   │   └── detector.go
-│   │
-│   ├── database/
-│   │   ├── database.go
-│   │   └── migrations.go
-│   │
-│   └── logger/
-│       └── logger.go
+│   ├── app/                 # Application state coordinator
+│   ├── cli/                 # CLI command handlers
+│   ├── config/              # Configuration manager & writer
+│   ├── core/                # Service & runtime managers
+│   ├── database/            # Embedded SQLite database + migrations
+│   ├── filesystem/          # Paths, directory init, archive extraction
+│   ├── gui/                 # Gio desktop GUI (pages, widgets, theme)
+│   ├── logger/
+│   ├── network/             # HTTP client / downloads
+│   ├── package/             # Catalog, manifests, installer
+│   ├── platform/            # Platform helpers
+│   ├── process/             # Cross-platform process manager
+│   ├── project/             # Local web project manager
+│   ├── runtime/             # PHP/Node/Python runtime management
+│   ├── service/             # Apache/MariaDB/MySQL/Nginx/Mailpit drivers
+│   ├── site/                # Virtual domain management
+│   ├── ssl/                 # Local Root CA / trust
+│   ├── tool/                # Tool integration (phpMyAdmin, etc.)
+│   ├── version/             # Build-time version metadata
+│   └── winsvc/              # Windows service control (platform-tagged)
 │
 ├── pkg/
 │   ├── models/
-│   │   ├── service.go
-│   │   ├── runtime.go
-│   │   ├── package.go
-│   │   └── project.go
-│   │
 │   └── events/
-│       └── events.go
-│
-├── ui/
-│   ├── app.go
-│   ├── window.go
-│   │
-│   ├── pages/
-│   │   ├── dashboard.go
-│   │   ├── services.go
-│   │   ├── runtimes.go
-│   │   ├── projects.go
-│   │   └── settings.go
-│   │
-│   ├── components/
-│   │   ├── service_card.go
-│   │   ├── runtime_selector.go
-│   │   └── status_badge.go
-│   │
-│   └── state/
-│       └── app_state.go
 │
 ├── resources/
-│   ├── icons/
-│   └── manifests/
-│
-├── scripts/
-│
+├── scripts/                 # Cross-platform Go build helper (go run ./scripts)
 ├── tests/
 │
 ├── go.mod
 ├── go.sum
 ├── LICENSE
-├── README.md
-└── AGENTS.md
+└── *.md                     # README, AGENTS, ARCHITECTURE, SPEC, etc.
 ```
+
+This is the current shape. Keep the same layering rules when adding new
+packages: domain logic in `internal/`, entry points thin, GUI in `internal/gui`.
 
 Do not create random top-level directories.
 
@@ -995,28 +932,12 @@ Provide useful human-readable errors.
 
 # 22. GUI
 
-Use Fyne.
+Use Gio (`gioui.org`) for the native desktop GUI. The GUI code lives in
+`internal/gui` and the entry point is `cmd/workbench-gui`.
 
-The first GUI should be intentionally simple.
-
-The dashboard should display:
-
-```text
-Apache       Running
-MariaDB      Running
-PHP          8.3.30
-```
-
-Actions:
-
-```text
-Start
-Stop
-Restart
-Change PHP
-```
-
-The GUI must not become a complex dashboard.
+Keep the GUI intentionally simple and developer-focused. A dashboard should make
+service/runtime state obvious and actions (start/stop/restart, switch runtime)
+easy to reach.
 
 Avoid:
 
@@ -1025,10 +946,7 @@ Avoid:
 * Large graphical widgets
 * Web-style layouts
 * Unnecessary navigation layers
-
-The application is a developer utility.
-
-Prioritize clarity and speed.
+* Any web/HTML/WebView technology
 
 ---
 
@@ -1046,18 +964,18 @@ Events
 
 The GUI should call application methods.
 
-Do not expose internal service implementations directly to Fyne components.
+Do not expose internal service implementations directly to GUI components.
 
 Bad:
 
 ```go
-ui.ApacheService.Process.Cmd
+gui.ApacheService.Process.Cmd
 ```
 
 Good:
 
 ```go
-ui.AppState.Services["apache"].Status
+appState.Services["apache"].Status
 ```
 
 ---
@@ -1286,7 +1204,7 @@ Infrastructure includes:
 * SQLite
 * HTTP downloads
 
-Core logic must not depend directly on Fyne.
+Core logic must not depend directly on Gio or any GUI package.
 
 The core must be usable from the CLI without the GUI.
 
@@ -1462,13 +1380,16 @@ Implement Phase 1 in this exact order unless a dependency requires otherwise.
 * Add service commands.
 * Add PHP commands.
 
-## Phase 1.9 — Fyne GUI
+## Phase 1.9 — Native GUI (Gio)
 
 * Add dashboard.
 * Add service cards.
 * Add status display.
 * Add start/stop actions.
 * Add PHP version selector.
+
+(Originally planned as Fyne, later reconsidered as Qt; the shipped
+implementation is Gio in `internal/gui`. See `DECISIONS.md` ADR-026.)
 
 ## Phase 1.10 — Stabilization
 

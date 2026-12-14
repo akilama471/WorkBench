@@ -11,6 +11,7 @@ import (
 
 	"github.com/akilama471/WorkBench/internal/logger"
 	"github.com/akilama471/WorkBench/internal/network"
+	"github.com/akilama471/WorkBench/internal/platform"
 	"github.com/akilama471/WorkBench/internal/process"
 	"github.com/akilama471/WorkBench/pkg/events"
 )
@@ -173,8 +174,12 @@ func (s *Supervisor) Start() error {
 
 	proc, err := s.env.Process.Start(cfg)
 	if err != nil {
-		s.fail(err.Error())
-		return fmt.Errorf("failed to start %s: %w", s.def.Name(), err)
+		msg := err.Error()
+		if issue := platform.VCRedistIssue(); issue != "" {
+			msg = msg + "\n" + issue
+		}
+		s.fail(msg)
+		return fmt.Errorf("failed to start %s: %s", s.def.Name(), msg)
 	}
 
 	s.mu.Lock()
@@ -193,6 +198,9 @@ func (s *Supervisor) Start() error {
 		msg := err.Error()
 		if tail != "" {
 			msg = fmt.Sprintf("%s\n%s", msg, tail)
+		}
+		if issue := platform.VCRedistIssue(); issue != "" {
+			msg = msg + "\n" + issue
 		}
 		s.mu.Lock()
 		s.pid = 0

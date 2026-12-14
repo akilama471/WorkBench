@@ -1,17 +1,18 @@
 # WorkBench
 
-**WorkBench** is a free, open-source, native, lightweight, cross-platform local development environment manager built in **pure Go**. It serves as a modern alternative to Laragon, XAMPP, and WAMP.
+**WorkBench** is a free, open-source, native, lightweight, cross-platform local development environment manager built in **Go**. It serves as a modern alternative to Laragon, XAMPP, and WAMP.
 
 ---
 
 ## Key Features
 
-- **Pure Go Engine**: 100% native Go core with **zero CGO dependency** — compiles natively on Windows, macOS, and Linux without requiring GCC or external C compilers.
+- **Go Core Engine**: The service, runtime, package, database and CLI layers are pure Go with no external runtime and no web technology. The native desktop GUI is built with [Gio](https://gioui.org) (`gioui.org`).
+- **Native Desktop GUI**: `cmd/workbench-gui` builds the Gio desktop application (`internal/gui`). Windows builds need no C toolchain; Linux and macOS builds link against the system GUI libraries.
 - **Service Management**: Easily start, stop, restart, and inspect local web services (Apache HTTP Server, MariaDB).
 - **PHP Version Switching**: Install and switch seamlessly between multiple PHP versions (`8.1`, `8.2`, `8.3`, etc.). Apache automatically updates its module bindings when switching PHP versions.
 - **Bundled Package Catalog**: Install verified Apache, MariaDB, PHP, Node.js, Python, Mailpit, and phpMyAdmin builds with checksum validation — no manual downloads needed.
 - **ZIP Package Installer**: Extract and register Apache, MariaDB, and PHP runtimes directly from local ZIP archives (`bin/<service>/<version>/`).
-- **Engine-First Architecture**: Completely decoupled headless core engine with a native CLI interface (`workbench` / `workbench-cli`) and a planned Qt desktop GUI layer.
+- **Engine-First Architecture**: A decoupled, headless core engine shared by the native GUI (`workbench`) and the CLI (`workbench-cli`).
 
 ---
 
@@ -19,43 +20,55 @@
 
 ```text
 WorkBench/
-├── active/            # Active runtime symlinks/paths (e.g. active/php)
+├── .github/           # CI and release workflows
+├── active/            # Active runtime pointers (e.g. active/php)
 ├── bin/               # Service and runtime binaries
 │   ├── apache/        # Installed Apache versions (e.g. bin/apache/2.4.63)
 │   ├── mariadb/       # Installed MariaDB versions (e.g. bin/mariadb/11.7.2)
 │   └── php/           # Installed PHP versions (e.g. bin/php/8.3.30)
-├── build/             # Output executables (workbench.exe, workbench-cli.exe)
-├── cache/             # Download & ZIP extraction cache
+├── build/             # Local build output (workbench.exe, workbench-cli.exe)
+├── cache/             # Download and ZIP extraction cache
 ├── cmd/               # Binary entry points
-│   ├── workbench-gui/ # Native desktop GUI executable
-│   └── workbench-cli/ # CLI executable
+│   ├── workbench-gui/ # Native Gio desktop GUI (built as workbench)
+│   └── workbench-cli/ # CLI (built as workbench-cli)
 ├── data/              # Persistent service data (MariaDB data files)
-├── docs/              # Specifications, ADR decisions, CLI docs, & architecture
-├── etc/               # Config files (etc/apache/httpd.conf, etc/php/php.ini)
-├── internal/          # Core engine packages
+├── etc/               # Generated config files (etc/apache/httpd.conf, etc/php/php.ini)
+├── internal/          # Core engine, CLI handlers and Gio GUI
 │   ├── app/           # Application state coordinator
 │   ├── cli/           # CLI command handlers
 │   ├── config/        # Configuration manager & writer
 │   ├── core/          # Service & runtime managers
 │   ├── database/      # Embedded SQLite database
 │   ├── filesystem/    # Directory path manager & archive extractor
-│   ├── package/       # Package installer & ZIP extractor
+│   ├── gui/           # Gio desktop GUI (pages, widgets, theme)
+│   ├── package/       # Package catalog, installer & ZIP extractor
 │   ├── process/       # Cross-platform process manager
 │   ├── project/       # Local web project manager
-│   └── service/       # Apache and MariaDB service drivers
+│   ├── service/       # Apache and MariaDB service drivers
+│   └── version/       # Build-time version metadata
 ├── logs/              # Log files (apache/, php/, mariadb/)
+├── pkg/               # Shared models and events
+├── resources/         # Icons and manifests
+├── scripts/           # Cross-platform Go build helper
 └── www/               # Web root directory for your local projects
 ```
+
+The design and specification documents (`ARCHITECTURE.md`, `SPEC.md`,
+`DECISIONS.md`, `ROADMAP.md`, `CLI.md`, `CHANGELOG.md`) live at the repository
+root; there is no `docs/` directory.
 
 ---
 
 ## Building from Source
 
 ### Prerequisites
-- **Go 1.26+** installed on your system.
+- **Go 1.26.5 or newer** (the version declared in `go.mod`).
 - On Linux, CGO plus the GUI development headers: `libgl1-mesa-dev`,
   `libegl1-mesa-dev`, `libx11-dev`, `libxkbcommon-dev`,
   `libxkbcommon-x11-dev`, `libwayland-dev`, `libgtk-3-dev` and `pkg-config`.
+- On macOS, the Xcode command line tools (CGO is required by the GUI).
+- Windows GUI builds work with `CGO_ENABLED=0`; the CLI is pure Go on every
+  platform.
 
 ### Build Executables
 
@@ -242,14 +255,18 @@ workbench project remove C:\Projects\my-laravel-app
 
 ## Documentation
 
-For detailed architectural specifications and design decisions, see the [docs/](file:///i:/Project/Hobby/WorkBench/docs) directory:
-- [docs/CLI.md](file:///i:/Project/Hobby/WorkBench/docs/CLI.md) — CLI reference
-- [docs/ARCHITECTURE.md](file:///i:/Project/Hobby/WorkBench/docs/ARCHITECTURE.md) — Core system architecture
-- [docs/SPEC.md](file:///i:/Project/Hobby/WorkBench/docs/SPEC.md) — Product specification
-- [docs/DECISIONS.md](file:///i:/Project/Hobby/WorkBench/docs/DECISIONS.md) — Architecture Decision Records (ADRs)
+Project documents live at the repository root:
+
+- [CLI.md](CLI.md) — CLI reference
+- [ARCHITECTURE.md](ARCHITECTURE.md) — core system architecture
+- [SPEC.md](SPEC.md) — product specification
+- [ROADMAP.md](ROADMAP.md) — implementation roadmap
+- [DECISIONS.md](DECISIONS.md) — Architecture Decision Records (ADRs)
+- [CHANGELOG.md](CHANGELOG.md) — release history
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contribution guide
 
 ---
 
 ## License
 
-WorkBench is licensed under the [GPL-3.0 License](file:///i:/Project/Hobby/WorkBench/LICENSE).
+WorkBench is licensed under the [GPL-3.0 License](LICENSE).

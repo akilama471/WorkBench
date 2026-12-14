@@ -74,8 +74,10 @@ The user should not need to understand complex server configuration to use the b
 
 ### Interfaces
 
-* Native Fyne GUI.
-* CLI.
+* Native Gio desktop GUI (`cmd/workbench-gui`, `internal/gui`).
+* CLI (`cmd/workbench-cli`).
+
+Both interfaces use the same Go core engine.
 
 ---
 

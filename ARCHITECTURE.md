@@ -54,7 +54,7 @@ WorkBench is **not**:
                ▼                       ▼
 ┌────────────────────────┐   ┌────────────────────────┐
 │      Native GUI        │   │          CLI           │
-│         Fyne           │   │        Go CLI          │
+│   Gio (internal/gui)   │   │        Go CLI          │
 └──────────────┬─────────┘   └──────────────┬─────────┘
                │                            │
                └──────────────┬─────────────┘
@@ -130,7 +130,14 @@ CLI
 Current GUI:
 
 ```text
-Fyne
+Gio (gioui.org) in internal/gui
+```
+
+Current entry points:
+
+```text
+cmd/workbench-gui   -> workbench / workbench.exe
+cmd/workbench-cli   -> workbench-cli / workbench-cli.exe
 ```
 
 The presentation layer may:
@@ -201,7 +208,7 @@ Environment Manager
 Project Manager
 ```
 
-The core engine must not depend on Fyne.
+The core engine must not depend on Gio or any GUI package.
 
 The CLI must be able to run using the core engine without initializing the GUI.
 
@@ -273,41 +280,42 @@ Filesystem → GUI
 Incorrect:
 
 ```text
-Fyne → ApacheService internal fields
+GUI component → ApacheService internal fields
 ```
 
 ---
 
 # 10. Repository Architecture
 
-The repository is organized as follows:
+The repository is organized as follows (current shape):
 
 ```text
 workbench/
 │
 ├── cmd/
+│   ├── workbench-gui/
+│   └── workbench-cli/
 │
 ├── internal/
-│   ├── app/
-│   ├── core/
-│   ├── service/
-│   ├── runtime/
-│   ├── package/
-│   ├── process/
-│   ├── config/
-│   ├── filesystem/
-│   ├── project/
-│   ├── database/
-│   └── logger/
+│   ├── app/        ├── cli/        ├── config/
+│   ├── core/       ├── database/   ├── filesystem/
+│   ├── gui/        ├── logger/     ├── network/
+│   ├── package/    ├── platform/   ├── process/
+│   ├── project/    ├── runtime/    ├── service/
+│   ├── site/       ├── ssl/        ├── tool/
+│   ├── version/    └── winsvc/
 │
 ├── pkg/
 │   ├── models/
 │   └── events/
 │
-├── ui/
-│
-└── resources/
+├── resources/
+├── scripts/
+└── tests/
 ```
+
+The GUI is an internal package (`internal/gui`), not a top-level `ui/`
+directory. Project docs live at the repository root.
 
 ---
 
@@ -1004,7 +1012,7 @@ PHP Manager
 The GUI is also a presentation layer.
 
 ```text
-Fyne UI
+Gio GUI (internal/gui)
    │
    ▼
 Application Layer
@@ -1169,7 +1177,7 @@ Do not introduce these patterns.
 ## GUI-Owned Business Logic
 
 ```text
-Fyne → Apache Process
+GUI component → Apache Process
 ```
 
 ## Service-Specific Filesystem Logic
